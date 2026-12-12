@@ -27,6 +27,7 @@ use crate::error::PluginError;
 /// error instead of a host-side timeout.
 pub const DEFAULT_EXTERNAL_AUTH_TIMEOUT: Duration = Duration::from_secs(110);
 const TOKEN_POLL_RETRY_DELAY: Duration = Duration::from_secs(1);
+const TOKEN_POLL_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 const SUPPORTED_OPTIONS: &str = "SSL, SSLVerification, accessToken, externalAuthentication, \
 externalAuthenticationTimeout, authentication";
@@ -283,7 +284,9 @@ pub fn run_browser_flow(
     timeout: Duration,
     open: &dyn Fn(&Url) -> Result<(), String>,
 ) -> Result<String, PluginError> {
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now()
+        .checked_add(timeout)
+        .ok_or_else(|| PluginError::invalid_params("externalAuthenticationTimeout is too large"))?;
     let mut open_failure = None;
     if let Some(redirect) = &challenge.redirect_server {
         eprintln!("Trino external authentication: open {redirect} to log in");
@@ -300,16 +303,27 @@ pub fn run_browser_flow(
         (None, _) => String::new(),
     };
 
+    let remaining_time = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|remaining| !remaining.is_zero())
+            .ok_or_else(|| {
+                PluginError::internal(format!(
+                    "timed out after {}s waiting for Trino external authentication.{}",
+                    timeout.as_secs(),
+                    login_hint()
+                ))
+            })
+    };
+
     let mut poll_url = challenge.token_server.clone();
     loop {
-        if Instant::now() >= deadline {
-            return Err(PluginError::internal(format!(
-                "timed out after {}s waiting for Trino external authentication.{}",
-                timeout.as_secs(),
-                login_hint()
-            )));
-        }
-        let response = match http.get(poll_url.clone()).send() {
+        let response = http
+            .get(poll_url.clone())
+            .timeout(remaining_time()?.min(TOKEN_POLL_REQUEST_TIMEOUT))
+            .send();
+        remaining_time()?;
+        let response = match response {
             Ok(response) => response,
             Err(error) if error.is_timeout() => continue,
             Err(error) => {
@@ -323,17 +337,20 @@ pub fn run_browser_flow(
             status,
             StatusCode::SERVICE_UNAVAILABLE | StatusCode::GATEWAY_TIMEOUT
         ) {
-            thread::sleep(TOKEN_POLL_RETRY_DELAY);
+            thread::sleep(remaining_time()?.min(TOKEN_POLL_RETRY_DELAY));
             continue;
         }
         if !status.is_success() {
             let body = response.text().unwrap_or_default();
+            remaining_time()?;
             return Err(PluginError::internal(format!(
                 "Trino token server returned HTTP {status}: {}",
                 body.trim()
             )));
         }
-        let body: Value = response.json().map_err(|error| {
+        let body = response.json::<Value>();
+        remaining_time()?;
+        let body = body.map_err(|error| {
             PluginError::internal(format!("Trino token server returned invalid JSON: {error}"))
         })?;
         if let Some(token) = body.get("token").and_then(Value::as_str) {
