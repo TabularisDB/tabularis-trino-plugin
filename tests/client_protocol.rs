@@ -494,6 +494,28 @@ fn test_connection_runs_a_query_and_returns_success() {
 }
 
 #[test]
+fn test_connection_uses_port_field_with_a_host_url_and_options() {
+    let server = MockServer::start(vec![MockResponse::json(
+        "POST",
+        "/v1/statement",
+        json!({"data": [[1]]}),
+    )]);
+    let (_, port) = server.address.rsplit_once(':').unwrap();
+    let params = json!({
+        "params": {
+            "host": "http://127.0.0.1?SSL=false",
+            "port": port.parse::<u16>().unwrap(),
+            "username": "tester"
+        }
+    });
+
+    let response = query_handler::test_connection(json!(9), &params);
+
+    assert_eq!(response["result"], json!({"success": true}), "{response}");
+    server.finish();
+}
+
+#[test]
 fn test_connection_returns_an_actionable_coordinator_error() {
     let server = MockServer::start(vec![MockResponse::raw(
         "POST",
