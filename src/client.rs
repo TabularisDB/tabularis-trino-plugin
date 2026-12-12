@@ -971,13 +971,8 @@ fn format_trino_error(page: &Value, error: &Value, name: &str, message: &str) ->
         .and_then(Value::as_str)
         .map(|id| format!(" query {id}"))
         .unwrap_or_default();
-    let error_code = error.get("errorCode");
-    let code = error_code
-        .and_then(|value| value.get("code"))
-        .map(Value::to_string);
-    let error_type = error_code
-        .and_then(|value| value.get("type"))
-        .and_then(Value::as_str);
+    let code = error.get("errorCode").and_then(Value::as_i64);
+    let error_type = error.get("errorType").and_then(Value::as_str);
     let location = error
         .get("errorLocation")
         .and_then(Value::as_object)

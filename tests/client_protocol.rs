@@ -1200,7 +1200,8 @@ fn query_errors_include_query_id_error_code_and_sql_location() {
             "error": {
                 "errorName": "SYNTAX_ERROR",
                 "message": "mismatched input 'FROM'",
-                "errorCode": {"code": 1, "name": "SYNTAX_ERROR", "type": "USER_ERROR"},
+                "errorCode": 1,
+                "errorType": "USER_ERROR",
                 "errorLocation": {"lineNumber": 1, "columnNumber": 8},
                 "failureInfo": {"message": "parser rejected the statement"}
             }
