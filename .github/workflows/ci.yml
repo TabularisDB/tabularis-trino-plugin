@@ -20,6 +20,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked
       - run: cargo test --locked --all-targets
+      - name: Check HTTPS fixture setup from a clean checkout
+        run: |
+          test ! -e fixture/https/certs
+          ./fixture/https/generate-certs.sh
+          test -s fixture/https/certs/ca.crt
+          test -s fixture/https/certs/https-server.pem
 
   audit:
     name: Security audit
