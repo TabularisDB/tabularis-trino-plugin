@@ -1,7 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-cert_dir="$(CDPATH= cd -- "$(dirname -- "$0")/certs" && pwd)"
+script_dir="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+cert_dir="$script_dir/certs"
+mkdir -p -- "$cert_dir"
 cd "$cert_dir"
 
 openssl req -x509 -newkey rsa:2048 -sha256 -nodes -days 3650 \
