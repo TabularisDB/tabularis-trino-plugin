@@ -159,8 +159,8 @@ check_rpc_contains "table columns are discoverable" "get_columns" '{"schema":"de
 check_rpc_contains "DECIMAL column type is reported" "get_columns" '{"schema":"demo","table":"types_test"}' 'decimal'
 check_rpc_contains "tpch nation columns are discoverable" "get_columns" '{"_connection":{"database":"tpch"},"schema":"sf1","table":"nation"}' 'nationkey'
 check_rpc_contains "v_types view is discoverable" "get_views" '{"schema":"demo"}' 'v_types'
-check_rpc_contains "view definition references its source table" "get_view_definition" '{"schema":"demo","view":"v_types"}' 'memory.demo.types_test'
-check_rpc_contains "view columns are discoverable" "get_view_columns" '{"schema":"demo","view":"v_types"}' 'big_col'
+check_rpc_contains "view definition references its source table" "get_view_definition" '{"schema":"demo","view_name":"v_types"}' 'memory.demo.types_test'
+check_rpc_contains "view columns are discoverable" "get_view_columns" '{"schema":"demo","view_name":"v_types"}' 'big_col'
 if python3 -c '
 import json
 with open(".tabularium", encoding="utf-8") as f:
