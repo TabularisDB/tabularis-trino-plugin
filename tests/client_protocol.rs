@@ -628,13 +628,13 @@ fn get_schemas_uses_the_selected_catalog_and_returns_its_schemas() {
 }
 
 #[test]
-fn get_tables_returns_table_names_with_the_selected_schema() {
+fn get_tables_requests_only_base_tables_in_the_selected_schema() {
     let server = MockServer::start(vec![MockResponse::json(
         "POST",
         "/v1/statement",
         json!({
-            "columns": [{"name": "Table", "type": "varchar"}],
-            "data": [["types_test"], ["many_rows"]]
+            "columns": [{"name": "table_name", "type": "varchar"}],
+            "data": [["many_rows"], ["types_test"]]
         }),
     )]);
     let params = json!({
@@ -649,13 +649,18 @@ fn get_tables_returns_table_names_with_the_selected_schema() {
 
     let response = metadata_handler::get_tables(json!(13), &params);
 
-    assert_eq!(response["result"][0]["name"], "types_test");
+    assert_eq!(response["result"][0]["name"], "many_rows");
     assert_eq!(response["result"][0]["schema"], "demo");
     assert!(response["result"][0]["comment"].is_null());
     let requests = server.finish();
-    let request = requests[0].to_ascii_lowercase();
-    assert!(request.contains("x-trino-schema: demo"));
-    assert!(request.ends_with("show tables"));
+    let request = &requests[0];
+    assert!(request
+        .to_ascii_lowercase()
+        .contains("x-trino-schema: demo"));
+    assert!(request
+        .to_ascii_lowercase()
+        .contains("x-trino-catalog: memory"));
+    assert!(request.ends_with("SELECT table_name FROM information_schema.tables WHERE table_schema = 'demo' AND table_type = 'BASE TABLE' ORDER BY table_name"));
 }
 
 #[test]

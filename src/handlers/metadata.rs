@@ -102,7 +102,14 @@ pub fn get_tables(id: Value, request_params: &Value) -> Value {
         Err(error) => return error_response(id, error.code, &error.message),
     };
 
-    match client.run_query_with_schema("SHOW TABLES", Some(schema)) {
+    // Trino's SHOW TABLES lists ordinary views as well. Use the relation
+    // type so Tabularis does not also show those views under Tables.
+    let sql = format!(
+        "SELECT table_name FROM information_schema.tables \
+         WHERE table_schema = {} AND table_type = 'BASE TABLE' ORDER BY table_name",
+        sql_string_literal(schema)
+    );
+    match client.run_query_with_schema(&sql, Some(schema)) {
         Ok(result) => match first_column_strings(result, "table") {
             Ok(tables) => ok_response(
                 id,

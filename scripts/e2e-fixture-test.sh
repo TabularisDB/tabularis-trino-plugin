@@ -154,6 +154,16 @@ check_rpc_contains "demo schema is discoverable" "get_schemas" '{}' 'demo'
 check_rpc_contains "sf1 schema is discoverable in tpch" "get_schemas" '{"_connection":{"database":"tpch"}}' 'sf1'
 check_rpc_contains "many_rows table is discoverable" "get_tables" '{"schema":"demo"}' 'many_rows'
 check_rpc_contains "types_test table is discoverable" "get_tables" '{"schema":"demo"}' 'types_test'
+demo_tables="$(rpc_call get_tables '{"schema":"demo"}')"
+if printf '%s\n' "$demo_tables" | python3 -c '
+import json, sys
+names = {row["name"] for row in json.load(sys.stdin)["result"]}
+sys.exit(0 if names == {"many_rows", "types_test"} else 1)
+'; then
+  pass "demo table list excludes the ordinary view"
+else
+  fail "demo table list excludes the ordinary view" "$demo_tables"
+fi
 check_rpc_contains "nation table is discoverable in tpch.sf1" "get_tables" '{"_connection":{"database":"tpch"},"schema":"sf1"}' 'nation'
 check_rpc_contains "table columns are discoverable" "get_columns" '{"schema":"demo","table":"types_test"}' 'dec_col'
 check_rpc_contains "DECIMAL column type is reported" "get_columns" '{"schema":"demo","table":"types_test"}' 'decimal'
