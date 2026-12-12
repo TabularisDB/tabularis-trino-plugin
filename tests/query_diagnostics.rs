@@ -502,7 +502,8 @@ fn handler_error_response_carries_query_id_and_details() {
         "error": {
             "errorName": "SYNTAX_ERROR",
             "message": "mismatched input 'FROM'",
-            "errorCode": {"code": 1, "name": "SYNTAX_ERROR", "type": "USER_ERROR"},
+            "errorCode": 1,
+            "errorType": "USER_ERROR",
             "errorLocation": {"lineNumber": 1, "columnNumber": 8}
         }
     }))]);
@@ -510,7 +511,7 @@ fn handler_error_response_carries_query_id_and_details() {
     assert!(response.get("result").is_none());
     let message = response["error"]["message"].as_str().unwrap();
     assert!(message.contains(QID));
-    assert!(message.contains("SYNTAX_ERROR"));
+    assert!(message.contains("SYNTAX_ERROR, code 1, USER_ERROR"));
     assert!(message.contains("line 1, column 8"));
     assert_eq!(response["id"], 5);
     server.finish();
@@ -525,7 +526,8 @@ fn error_with_every_detail() {
         "error": {
             "errorName": "SYNTAX_ERROR",
             "message": "mismatched input 'FROM'",
-            "errorCode": {"code": 1, "name": "SYNTAX_ERROR", "type": "USER_ERROR"},
+            "errorCode": 1,
+            "errorType": "USER_ERROR",
             "errorLocation": {"lineNumber": 3, "columnNumber": 14},
             "failureInfo": {"message": "parser rejected the statement"}
         }
@@ -578,18 +580,26 @@ fn error_without_code_still_shows_type() {
     let m = error_message(json!({
         "id": QID,
         "error": {"errorName": "TABLE_NOT_FOUND", "message": "Table 'x' does not exist",
-                  "errorCode": {"type": "USER_ERROR"}}
+                  "errorType": "USER_ERROR"}
     }));
     assert!(m.contains("TABLE_NOT_FOUND, USER_ERROR"));
     assert!(!m.contains("code "));
 }
 
 #[test]
-fn error_type_is_shown_for_internal_and_external_errors() {
+fn error_with_zero_code_still_shows_code() {
+    let m = error_message(json!({
+        "error": {"errorName": "GENERIC_USER_ERROR", "message": "bad", "errorCode": 0}
+    }));
+    assert!(m.contains("GENERIC_USER_ERROR, code 0"));
+}
+
+#[test]
+fn error_type_is_shown_for_internal_errors() {
     let m = error_message(json!({
         "id": QID,
         "error": {"errorName": "GENERIC_INTERNAL_ERROR", "message": "boom",
-                  "errorCode": {"code": 65536, "type": "INTERNAL_ERROR"}}
+                  "errorCode": 65536, "errorType": "INTERNAL_ERROR"}
     }));
     assert!(m.contains("code 65536"));
     assert!(m.contains("INTERNAL_ERROR"));
@@ -635,14 +645,15 @@ fn error_in_a_later_page_includes_that_pages_query_id() {
             json!({
                 "id": QID,
                 "error": {"errorName": "EXCEEDED_TIME_LIMIT", "message": "Query exceeded time limit",
-                          "errorCode": {"code": 131079, "type": "INSUFFICIENT_RESOURCES"}}
+                          "errorCode": 131079, "errorType": "INSUFFICIENT_RESOURCES"}
             }),
         ),
     ]);
     let err = server.client().run_query("SELECT 1").expect_err("fails");
     assert!(err.message.contains(QID));
-    assert!(err.message.contains("EXCEEDED_TIME_LIMIT"));
-    assert!(err.message.contains("INSUFFICIENT_RESOURCES"));
+    assert!(err
+        .message
+        .contains("EXCEEDED_TIME_LIMIT, code 131079, INSUFFICIENT_RESOURCES"));
     server.finish();
 }
 
