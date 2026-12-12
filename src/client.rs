@@ -6,11 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex, OnceLock,
-};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::{Client as HttpClient, RequestBuilder, Response};
@@ -64,9 +60,15 @@ pub struct Client {
 /// waiting for the next Trino page.
 #[derive(Clone, Default)]
 pub struct QueryCancellation {
-    cancelled: Arc<AtomicBool>,
+    signal: Arc<CancellationSignal>,
     current_query: Arc<Mutex<Option<reqwest::Url>>>,
     cancel_http: Arc<Mutex<Option<CancellationHttpContext>>>,
+}
+
+#[derive(Default)]
+struct CancellationSignal {
+    cancelled: Mutex<bool>,
+    changed: Condvar,
 }
 
 #[derive(Clone)]
@@ -83,7 +85,15 @@ impl QueryCancellation {
 
     /// Mark the query immediately, returning true for the first cancel notification.
     pub(crate) fn mark_cancelled(&self) -> bool {
-        !self.cancelled.swap(true, Ordering::SeqCst)
+        let mut cancelled = self
+            .signal
+            .cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let first = !*cancelled;
+        *cancelled = true;
+        self.signal.changed.notify_all();
+        first
     }
 
     /// Release the tracked Trino query without marking it as cancelled by
@@ -130,7 +140,29 @@ impl QueryCancellation {
     }
 
     pub fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
+        *self
+            .signal
+            .cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Wait for a retry delay, returning immediately if the user cancels.
+    fn wait_for_retry(&self, delay: Duration) -> Result<(), SendError> {
+        let cancelled = self
+            .signal
+            .cancelled
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let (cancelled, _) = self
+            .signal
+            .changed
+            .wait_timeout_while(cancelled, delay, |cancelled| !*cancelled)
+            .unwrap_or_else(|e| e.into_inner());
+        if *cancelled {
+            return Err(SendError::Cancelled);
+        }
+        Ok(())
     }
 
     fn attach_client(&self, http: HttpClient, credentials: Credentials) {
@@ -593,6 +625,7 @@ impl Client {
                     PluginError::internal(format!("could not submit query to Trino: {err:?}"))
                 }
                 SendError::Auth(err) => err,
+                SendError::Cancelled => Self::cancelled_error(),
             })?;
 
         let mut page = self.read_response(response)?;
@@ -640,6 +673,7 @@ impl Client {
                             "failed while fetching Trino query results: {err}"
                         )),
                         SendError::Auth(err) => err,
+                        SendError::Cancelled => Self::cancelled_error(),
                     });
                 }
             };
@@ -679,9 +713,7 @@ impl Client {
     where
         F: Fn() -> RequestBuilder,
     {
-        let response = self
-            .send_with_retries(|| self.credentials.apply(build()).send())
-            .map_err(SendError::Http)?;
+        let response = self.send_with_retries(|| self.credentials.apply(build()).send())?;
         if !self.external_auth || response.status() != StatusCode::UNAUTHORIZED {
             return Ok(response);
         }
@@ -689,6 +721,9 @@ impl Client {
             return Ok(response);
         };
         drop(response);
+        if self.cancellation.is_cancelled() {
+            return Err(SendError::Cancelled);
+        }
 
         let rejected = self.credentials.bearer_token();
         let token = auth::obtain_token(
@@ -701,15 +736,17 @@ impl Client {
         .map_err(SendError::Auth)?;
         self.credentials.set_bearer_token(Some(token));
         self.send_with_retries(|| self.credentials.apply(build()).send())
-            .map_err(SendError::Http)
     }
 
-    fn send_with_retries<F>(&self, mut send: F) -> Result<Response, reqwest::Error>
+    fn send_with_retries<F>(&self, mut send: F) -> Result<Response, SendError>
     where
         F: FnMut() -> Result<Response, reqwest::Error>,
     {
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
-            let response = send()?;
+            if self.cancellation.is_cancelled() {
+                return Err(SendError::Cancelled);
+            }
+            let response = send().map_err(SendError::Http)?;
             let status = response.status();
             let transient = matches!(
                 status,
@@ -718,7 +755,15 @@ impl Client {
                     | StatusCode::SERVICE_UNAVAILABLE
                     | StatusCode::GATEWAY_TIMEOUT
             );
-            if !transient || attempt == MAX_TRANSIENT_RETRIES {
+            // A successful in-flight response may contain the nextUri needed
+            // for cleanup. Only stop here when there is no query page to read.
+            if !transient {
+                return Ok(response);
+            }
+            if self.cancellation.is_cancelled() {
+                return Err(SendError::Cancelled);
+            }
+            if attempt == MAX_TRANSIENT_RETRIES {
                 return Ok(response);
             }
 
@@ -730,7 +775,8 @@ impl Client {
                 .map(Duration::from_secs)
                 .unwrap_or_else(|| Duration::from_millis(100));
             drop(response);
-            thread::sleep(retry_after.min(Duration::from_secs(2)));
+            self.cancellation
+                .wait_for_retry(retry_after.min(Duration::from_secs(2)))?;
         }
 
         unreachable!("retry loop returns on its final attempt")
@@ -923,6 +969,38 @@ impl Client {
 enum SendError {
     Http(reqwest::Error),
     Auth(PluginError),
+    Cancelled,
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn cancellation_wakes_retry_backoff() {
+        let cancellation = QueryCancellation::default();
+        let worker_cancellation = cancellation.clone();
+        let (started_tx, started_rx) = mpsc::channel();
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            let result = worker_cancellation.wait_for_retry(Duration::from_secs(30));
+            finished_tx
+                .send(matches!(result, Err(SendError::Cancelled)))
+                .unwrap();
+        });
+        let timeout = Duration::from_secs(5);
+        started_rx.recv_timeout(timeout).unwrap();
+        assert_eq!(
+            finished_rx.recv_timeout(Duration::from_millis(20)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        assert!(cancellation.mark_cancelled());
+        assert!(finished_rx.recv_timeout(timeout).unwrap());
+        worker.join().unwrap();
+    }
 }
 
 fn coordinator_url(

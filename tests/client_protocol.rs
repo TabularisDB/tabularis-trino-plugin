@@ -1445,6 +1445,67 @@ fn cancellation_during_statement_submission_cancels_after_trino_returns_next_uri
 }
 
 #[test]
+fn cancelled_statement_is_not_retried_after_transient_submission_failure() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let timeout = std::time::Duration::from_secs(5);
+    let (post_tx, post_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let (finished_tx, finished_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut post, _) = listener.accept().unwrap();
+        assert!(read_request(&mut post).starts_with("POST /v1/statement "));
+        post_tx.send(()).unwrap();
+        release_rx.recv_timeout(timeout).unwrap();
+        write_response(
+            &mut post,
+            &MockResponse::raw("POST", "/v1/statement", 503, "Service Unavailable", ""),
+        );
+        // If the client retries, let it finish so the test can report the
+        // unexpected POST instead of hanging on a request with no response.
+        listener.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let request = read_request(&mut stream);
+                    write_response(
+                        &mut stream,
+                        &MockResponse::json("POST", "/v1/statement", json!({"data": [[1]]})),
+                    );
+                    panic!("unexpected request after cancellation: {request}");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "query did not finish");
+                    if finished_rx
+                        .recv_timeout(std::time::Duration::from_millis(10))
+                        .is_ok()
+                    {
+                        break;
+                    }
+                }
+                Err(error) => panic!("mock listener: {error}"),
+            }
+        }
+    });
+
+    let cancellation = QueryCancellation::default();
+    let mut client = Client::connect(ConnectionParams::from_value(
+        &json!({"host": format!("http://{address}")}),
+    ))
+    .unwrap();
+    client.set_cancellation(cancellation.clone());
+    let worker = thread::spawn(move || client.run_query("SELECT 1"));
+    post_rx.recv_timeout(timeout).unwrap();
+    cancellation.cancel().unwrap();
+    release_tx.send(()).unwrap();
+    let result = worker.join().unwrap();
+    let _ = finished_tx.send(());
+    server.join().unwrap();
+    assert_eq!(result.expect_err("query should be cancelled").code, -32800);
+}
+
+#[test]
 fn stdio_stays_responsive_while_cancel_delete_is_pending() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind cancellation server");
     let address = listener.local_addr().expect("server address").to_string();
