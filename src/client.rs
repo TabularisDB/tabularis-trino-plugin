@@ -634,7 +634,7 @@ impl Client {
             let response = match self.send_authenticated(|| self.http.get(next_url.clone())) {
                 Ok(response) => response,
                 Err(err) => {
-                    let _ = self.cancel_query();
+                    let _ = self.cancellation.abandon();
                     return Err(match err {
                         SendError::Http(err) => PluginError::internal(format!(
                             "failed while fetching Trino query results: {err}"
@@ -643,10 +643,17 @@ impl Client {
                     });
                 }
             };
+            let page_missing = response.status() == StatusCode::NOT_FOUND;
             page = match self.read_response(response) {
                 Ok(page) => page,
                 Err(err) => {
-                    let _ = self.cancel_query();
+                    // Cleanup must not set the user-cancelled flag. It also waits
+                    // for any in-flight DELETE, distinguishing a released query
+                    // from a failed cancellation request.
+                    let released = self.cancellation.abandon().is_ok();
+                    if page_missing && released && self.cancellation.is_cancelled() {
+                        return Err(Self::cancelled_error());
+                    }
                     return Err(err);
                 }
             };
