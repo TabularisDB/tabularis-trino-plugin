@@ -374,6 +374,35 @@ fn cancels_query_if_fetching_a_result_page_fails() {
 }
 
 #[test]
+fn an_uncancelled_result_page_404_remains_an_http_error() {
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({"nextUri": "/v1/statement/q/1"}),
+        ),
+        MockResponse::raw(
+            "GET",
+            "/v1/statement/q/1",
+            404,
+            "Not Found",
+            "page not found",
+        ),
+        MockResponse::raw(
+            "DELETE",
+            "/v1/statement/q/1",
+            404,
+            "Not Found",
+            "query not found",
+        ),
+    ]);
+    let error = server.client().run_query("SELECT 1").unwrap_err();
+    assert_eq!(error.code, -32603);
+    assert!(error.message.contains("HTTP 404 Not Found"), "{error}");
+    server.finish();
+}
+
+#[test]
 fn rejects_password_authentication_over_plain_http() {
     let result = Client::connect(ConnectionParams {
         driver: Some("trino".into()),
@@ -1195,18 +1224,33 @@ fn execute_query_honors_an_explicit_offset() {
 
 #[test]
 fn query_cancellation_reaches_trino_and_returns_cancelled_error() {
-    assert_cancellation_reaches_trino(None);
+    assert_cancellation_reaches_trino(None, successful_result_page());
 }
 
 #[test]
 fn paginated_query_cancellation_reaches_trino() {
-    assert_cancellation_reaches_trino(Some(RowWindow {
-        offset: 0,
-        limit: Some(100),
-    }));
+    assert_cancellation_reaches_trino(
+        Some(RowWindow {
+            offset: 0,
+            limit: Some(100),
+        }),
+        successful_result_page(),
+    );
 }
 
-fn assert_cancellation_reaches_trino(window: Option<RowWindow>) {
+#[test]
+fn a_result_page_404_after_delete_is_reported_as_cancellation() {
+    assert_cancellation_reaches_trino(
+        None,
+        MockResponse::raw("GET", "/v1/statement/q/1", 404, "Not Found", ""),
+    );
+}
+
+fn successful_result_page() -> MockResponse {
+    MockResponse::json("GET", "/v1/statement/q/1", json!({"data": [[1]]}))
+}
+
+fn assert_cancellation_reaches_trino(window: Option<RowWindow>, page_response: MockResponse) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind cancellation server");
     let address = listener.local_addr().expect("server address").to_string();
     let (get_started_tx, get_started_rx) = mpsc::channel();
@@ -1233,10 +1277,7 @@ fn assert_cancellation_reaches_trino(window: Option<RowWindow>) {
             &mut cancel,
             &MockResponse::raw("DELETE", "/v1/statement/q/1", 204, "No Content", ""),
         );
-        write_response(
-            &mut page,
-            &MockResponse::json("GET", "/v1/statement/q/1", json!({"data": [[1]]})),
-        );
+        write_response(&mut page, &page_response);
     });
 
     let cancellation = QueryCancellation::default();
