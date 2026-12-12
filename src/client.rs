@@ -238,16 +238,7 @@ impl Client {
             .ssl
             .unwrap_or(ssl_mode_secure || options.ssl_verification.is_some());
 
-        let endpoint = if host.contains("://") {
-            reqwest::Url::parse(host).map_err(|err| {
-                PluginError::invalid_params(format!("invalid Trino coordinator URL: {err}"))
-            })?
-        } else {
-            let scheme = if secure { "https" } else { "http" };
-            let port = params.port.unwrap_or(DEFAULT_PORT);
-            reqwest::Url::parse(&format!("{scheme}://{host}:{port}/"))
-                .map_err(|err| PluginError::invalid_params(format!("invalid Trino host: {err}")))?
-        };
+        let endpoint = coordinator_url(host, params.port, secure)?;
 
         if !matches!(endpoint.scheme(), "http" | "https") {
             return Err(PluginError::invalid_params(
@@ -921,6 +912,46 @@ enum SendError {
     Http(reqwest::Error),
     Auth(PluginError),
 }
+
+fn coordinator_url(
+    host: &str,
+    port: Option<u16>,
+    secure: bool,
+) -> Result<reqwest::Url, PluginError> {
+    if let Some((_, authority_and_path)) = host.split_once("://") {
+        let mut url = reqwest::Url::parse(host).map_err(|err| {
+            PluginError::invalid_params(format!("invalid Trino coordinator URL: {err}"))
+        })?;
+        if let Some(port) = port.filter(|_| matches!(url.scheme(), "http" | "https")) {
+            // Url::port() drops explicit scheme-default ports (e.g. https://host:443).
+            // Inspect the authority so a typed port still takes precedence.
+            let authority = authority_and_path
+                .trim_start_matches(['/', '\\'])
+                .split(['/', '\\', '?', '#'])
+                .next()
+                .unwrap_or_default();
+            let host_and_port = authority.rsplit('@').next().unwrap_or_default();
+            let explicit_port = host_and_port.rsplit_once(':').is_some_and(|(_, value)| {
+                !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+            });
+            if url.port().is_none() && !explicit_port {
+                url.set_port(Some(port)).map_err(|()| {
+                    PluginError::invalid_params("could not set the Trino coordinator port")
+                })?;
+            }
+        }
+        Ok(url)
+    } else {
+        let scheme = if secure { "https" } else { "http" };
+        let port = port.unwrap_or(DEFAULT_PORT);
+        reqwest::Url::parse(&format!("{scheme}://{host}:{port}/"))
+            .map_err(|err| PluginError::invalid_params(format!("invalid Trino host: {err}")))
+    }
+}
+
+#[cfg(test)]
+#[path = "client_endpoint_tests.rs"]
+mod endpoint_tests;
 
 fn is_loopback(url: &reqwest::Url) -> bool {
     let Some(host) = url.host_str() else {
