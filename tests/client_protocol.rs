@@ -295,6 +295,56 @@ fn retries_transient_http_statuses() {
     assert_eq!(server.finish().len(), 2);
 }
 
+fn rate_limited(retry_after: &str) -> MockResponse {
+    MockResponse::raw(
+        "POST",
+        "/v1/statement",
+        429,
+        "Too Many Requests",
+        "rate limited",
+    )
+    .with_header("Retry-After", retry_after)
+}
+
+#[test]
+fn rate_limit_retries_do_not_shorten_numeric_delay() {
+    let server = MockServer::start(vec![
+        rate_limited("3"),
+        MockResponse::json("POST", "/v1/statement", json!({"data": [[1]]})),
+    ]);
+    let mut client = server.client();
+    let started = std::time::Instant::now();
+    assert_eq!(client.run_query("SELECT 1").unwrap().rows, [json!([1])]);
+    assert!(started.elapsed() >= std::time::Duration::from_secs(3));
+    assert_eq!(server.finish().len(), 2);
+}
+
+#[test]
+fn rate_limit_retries_wait_until_the_http_date() {
+    use std::time::{Duration, SystemTime};
+
+    let until = httpdate::fmt_http_date(SystemTime::now() + Duration::from_secs(3));
+    let deadline = httpdate::parse_http_date(&until).unwrap();
+    let server = MockServer::start(vec![
+        rate_limited(&until),
+        MockResponse::json("POST", "/v1/statement", json!({"data": [[1]]})),
+    ]);
+    let mut client = server.client();
+    assert_eq!(client.run_query("SELECT 1").unwrap().rows, [json!([1])]);
+    assert!(SystemTime::now() >= deadline);
+    assert_eq!(server.finish().len(), 2);
+}
+
+#[test]
+fn rate_limit_retries_that_exceed_the_budget_report_the_delay() {
+    let server = MockServer::start(vec![rate_limited("31")]);
+    let error = server.client().run_query("SELECT 1").unwrap_err();
+    assert!(error.message.contains("HTTP 429"), "{error}");
+    assert!(error.message.contains("automatic retry budget"), "{error}");
+    assert!(error.message.contains("Retry-After: 31"), "{error}");
+    assert_eq!(server.finish().len(), 1);
+}
+
 #[test]
 fn reports_trino_query_errors() {
     let server = MockServer::start(vec![MockResponse::json(

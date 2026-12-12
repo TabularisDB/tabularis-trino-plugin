@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use reqwest::blocking::{Client as HttpClient, RequestBuilder, Response};
 use reqwest::header::RETRY_AFTER;
@@ -20,6 +20,8 @@ use crate::models::ConnectionParams;
 
 const DEFAULT_PORT: u16 = 8080;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const RATE_LIMIT_RETRY_BUDGET: Duration = Duration::from_secs(30);
+const DEFAULT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const MAX_TRANSIENT_RETRIES: usize = 5;
 
 /// Session properties are process-local. Tabularis keeps one plugin process
@@ -624,7 +626,7 @@ impl Client {
                 SendError::Http(err) => {
                     PluginError::internal(format!("could not submit query to Trino: {err:?}"))
                 }
-                SendError::Auth(err) => err,
+                SendError::Plugin(err) => err,
                 SendError::Cancelled => Self::cancelled_error(),
             })?;
 
@@ -672,7 +674,7 @@ impl Client {
                         SendError::Http(err) => PluginError::internal(format!(
                             "failed while fetching Trino query results: {err}"
                         )),
-                        SendError::Auth(err) => err,
+                        SendError::Plugin(err) => err,
                         SendError::Cancelled => Self::cancelled_error(),
                     });
                 }
@@ -733,7 +735,7 @@ impl Client {
             &challenge,
             self.external_auth_timeout,
         )
-        .map_err(SendError::Auth)?;
+        .map_err(SendError::Plugin)?;
         self.credentials.set_bearer_token(Some(token));
         self.send_with_retries(|| self.credentials.apply(build()).send())
     }
@@ -742,6 +744,7 @@ impl Client {
     where
         F: FnMut() -> Result<Response, reqwest::Error>,
     {
+        let retry_started = Instant::now();
         for attempt in 0..=MAX_TRANSIENT_RETRIES {
             if self.cancellation.is_cancelled() {
                 return Err(SendError::Cancelled);
@@ -770,13 +773,27 @@ impl Client {
             let retry_after = response
                 .headers()
                 .get(RETRY_AFTER)
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse::<u64>().ok())
-                .map(Duration::from_secs)
-                .unwrap_or_else(|| Duration::from_millis(100));
+                .and_then(|header| header.to_str().ok());
+            let delay = if status == StatusCode::TOO_MANY_REQUESTS {
+                let delay = retry_after
+                    .and_then(|value| retry_after_delay(value, SystemTime::now()))
+                    .unwrap_or(DEFAULT_RETRY_DELAY);
+                if delay > RATE_LIMIT_RETRY_BUDGET.saturating_sub(retry_started.elapsed()) {
+                    return Err(SendError::Plugin(PluginError::internal(format!(
+                        "Trino returned HTTP {status}: retry delay exceeds the automatic retry budget; try again later (Retry-After: {})",
+                        retry_after.unwrap_or("not specified")
+                    ))));
+                }
+                delay
+            } else {
+                retry_after
+                    .and_then(|value| value.parse::<u64>().ok())
+                    .map(Duration::from_secs)
+                    .unwrap_or(DEFAULT_RETRY_DELAY)
+                    .min(Duration::from_secs(2))
+            };
             drop(response);
-            self.cancellation
-                .wait_for_retry(retry_after.min(Duration::from_secs(2)))?;
+            self.cancellation.wait_for_retry(delay)?;
         }
 
         unreachable!("retry loop returns on its final attempt")
@@ -968,15 +985,44 @@ impl Client {
 
 enum SendError {
     Http(reqwest::Error),
-    Auth(PluginError),
+    Plugin(PluginError),
     Cancelled,
 }
 
+fn retry_after_delay(value: &str, now: SystemTime) -> Option<Duration> {
+    let value = value.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        // Treat an out-of-range delay as too long, not as a missing header.
+        return Some(Duration::from_secs(value.parse().unwrap_or(u64::MAX)));
+    }
+    let time = httpdate::parse_http_date(value).ok()?;
+    Some(time.duration_since(now).unwrap_or_default())
+}
+
 #[cfg(test)]
-mod cancellation_tests {
+mod retry_tests {
     use super::*;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn retry_after_parses_delay_seconds_and_http_dates() {
+        let now = httpdate::parse_http_date("Wed, 21 Oct 2015 07:28:00 GMT").unwrap();
+        assert_eq!(retry_after_delay(" 3 ", now), Some(Duration::from_secs(3)));
+        assert_eq!(
+            retry_after_delay("Wed, 21 Oct 2015 07:28:05 GMT", now),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            retry_after_delay("Wed, 21 Oct 2015 07:27:55 GMT", now),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            retry_after_delay("999999999999999999999999999", now),
+            Some(Duration::from_secs(u64::MAX))
+        );
+        assert_eq!(retry_after_delay("unknown", now), None);
+    }
 
     #[test]
     fn cancellation_wakes_retry_backoff() {
