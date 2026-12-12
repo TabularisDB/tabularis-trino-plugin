@@ -1553,6 +1553,125 @@ fn stdio_stays_responsive_while_cancel_delete_is_pending() {
     server.join().expect("mock Trino server completes");
 }
 
+#[test]
+fn metadata_does_not_delay_stdio_ping_or_query_cancellation() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock coordinator");
+    let address = listener.local_addr().unwrap().to_string();
+    let (page_tx, page_rx) = mpsc::channel();
+    let (metadata_tx, metadata_rx) = mpsc::channel();
+    let (deleted_tx, deleted_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let timeout = std::time::Duration::from_secs(10);
+    let server = thread::spawn(move || {
+        let (mut submit, _) = listener.accept().unwrap();
+        assert!(read_request(&mut submit).starts_with("POST /v1/statement "));
+        write_response(
+            &mut submit,
+            &MockResponse::json("POST", "/v1/statement", json!({"nextUri": "/page"})),
+        );
+        let (mut page, _) = listener.accept().unwrap();
+        assert!(read_request(&mut page).starts_with("GET /page "));
+        page_tx.send(()).unwrap();
+
+        let (mut metadata, _) = listener.accept().unwrap();
+        assert!(read_request(&mut metadata).ends_with("SHOW CATALOGS"));
+        metadata_tx.send(()).unwrap();
+        let (mut cancel, _) = listener.accept().unwrap();
+        assert!(read_request(&mut cancel).starts_with("DELETE /page "));
+        deleted_tx.send(()).unwrap();
+        write_response(
+            &mut cancel,
+            &MockResponse::raw("DELETE", "/page", 204, "No Content", ""),
+        );
+        write_response(
+            &mut page,
+            &MockResponse::json("GET", "/page", json!({"data": [[1]]})),
+        );
+        release_rx
+            .recv_timeout(timeout)
+            .expect("test releases catalog lookup");
+        write_response(
+            &mut metadata,
+            &MockResponse::json("POST", "/v1/statement", json!({"data": [["memory"]]})),
+        );
+    });
+
+    let mut plugin = Command::new(env!("CARGO_BIN_EXE_trino-plugin"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start plugin process");
+    let mut stdin = plugin.stdin.take().unwrap();
+    let stdout = plugin.stdout.take().unwrap();
+    let (response_tx, response_rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let response = serde_json::from_str::<Value>(&line.unwrap()).unwrap();
+            if response_tx.send(response).is_err() {
+                break;
+            }
+        }
+    });
+    let connection = json!({"host": format!("http://{address}"), "database": "memory"});
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 1, "method": "execute_query",
+        "params": {"params": connection, "query": "SELECT 1"}})
+    )
+    .unwrap();
+    page_rx
+        .recv_timeout(timeout)
+        .expect("result GET is pending");
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 2, "method": "get_databases",
+        "params": {"params": connection}})
+    )
+    .unwrap();
+    metadata_rx
+        .recv_timeout(timeout)
+        .expect("catalog request is pending");
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "method": "cancel", "params": {"id": 1}})
+    )
+    .unwrap();
+    writeln!(
+        stdin,
+        "{}",
+        json!({"jsonrpc": "2.0", "id": 3, "method": "ping"})
+    )
+    .unwrap();
+    deleted_rx
+        .recv_timeout(timeout)
+        .expect("DELETE arrives before metadata completes");
+    let mut responses = [
+        response_rx.recv_timeout(timeout).unwrap(),
+        response_rx.recv_timeout(timeout).unwrap(),
+    ];
+    responses.sort_by_key(|response| response["id"].as_u64());
+    assert_eq!(responses[0]["id"], 1);
+    assert_eq!(responses[0]["error"]["code"], -32800);
+    assert_eq!(
+        responses[1],
+        json!({"jsonrpc": "2.0", "id": 3, "result": null})
+    );
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        response_rx.recv_timeout(timeout).unwrap(),
+        json!({"jsonrpc": "2.0", "id": 2, "result": ["memory"]})
+    );
+
+    drop(stdin);
+    assert!(plugin.wait().unwrap().success());
+    reader.join().unwrap();
+    server.join().unwrap();
+}
+
 fn paged_query_params(address: &str, query: &str, limit: u64, page: u64) -> Value {
     json!({
         "params": {

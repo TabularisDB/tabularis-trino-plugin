@@ -5,6 +5,23 @@ use serde_json::{json, Value};
 use crate::client::QueryCancellation;
 use crate::handlers;
 
+/// Non-query methods that perform blocking coordinator I/O.
+pub fn uses_coordinator_for_metadata(method: &str) -> bool {
+    matches!(
+        method,
+        "test_connection"
+            | "get_databases"
+            | "get_schemas"
+            | "get_tables"
+            | "get_columns"
+            | "get_views"
+            | "get_view_definition"
+            | "get_view_columns"
+            | "get_schema_snapshot"
+            | "get_all_columns_batch"
+    )
+}
+
 /// Parse one JSON-RPC line and return the response value (serialised
 /// downstream by `main.rs`). Never panics — parse errors and method
 /// failures are surfaced as JSON-RPC error responses.
