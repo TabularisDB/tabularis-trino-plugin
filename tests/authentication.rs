@@ -14,7 +14,7 @@ mod models;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use auth::{split_host_options, AuthenticationKind, SslVerification};
 use client::Client;
@@ -385,6 +385,73 @@ fn external_authentication_runs_the_browser_flow_and_caches_the_token() {
             "request {index}"
         );
     }
+}
+
+#[test]
+fn external_authentication_rejects_a_token_received_after_the_deadline() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let address = listener.local_addr().expect("server address");
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept token poll");
+        assert!(read_request(&mut stream).starts_with("GET /token "));
+        let body = r#"{"token":"test-token"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .expect("write response headers");
+        thread::sleep(Duration::from_millis(500));
+        // The client may have already closed its side of the socket.
+        let _ = stream.write_all(body.as_bytes());
+    });
+    let challenge = auth::BearerChallenge {
+        redirect_server: None,
+        token_server: format!("http://{address}/token").parse().unwrap(),
+    };
+
+    let result = auth::run_browser_flow(
+        &reqwest::blocking::Client::new(),
+        &challenge,
+        Duration::from_millis(200),
+        &|_| Ok(()),
+    );
+
+    server.join().unwrap();
+    let error = result.expect_err("a late token must not be accepted");
+    assert!(
+        error
+            .message
+            .contains("waiting for Trino external authentication"),
+        "{error}"
+    );
+}
+
+#[test]
+fn external_authentication_retry_delay_respects_the_deadline() {
+    let server = Server::start(vec![reply("GET", "/token", 503, json!(null))]);
+    let challenge = auth::BearerChallenge {
+        redirect_server: None,
+        token_server: format!("http://{}/token", server.address).parse().unwrap(),
+    };
+    let http = reqwest::blocking::Client::new();
+    let started = Instant::now();
+
+    let result = auth::run_browser_flow(&http, &challenge, Duration::from_millis(200), &|_| Ok(()));
+    let elapsed = started.elapsed();
+
+    server.finish();
+    let error = result.expect_err("polling should time out");
+    assert!(
+        error
+            .message
+            .contains("waiting for Trino external authentication"),
+        "{error}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "unbounded retry delay: {elapsed:?}"
+    );
 }
 
 #[test]
