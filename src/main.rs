@@ -50,10 +50,17 @@ fn main() {
         let method = request.get("method").and_then(serde_json::Value::as_str);
         if method == Some("cancel") {
             if let Some(id) = request.get("params").and_then(|params| params.get("id")) {
-                if let Some((cancellation, _)) = queries.get(&id.to_string()) {
-                    if let Err(error) = cancellation.cancel() {
-                        eprintln!("failed to cancel Trino query {}: {error}", id);
-                    }
+                if let Some((cancellation, _)) = queries
+                    .get(&id.to_string())
+                    .filter(|(cancellation, _)| cancellation.mark_cancelled())
+                {
+                    let cancellation = cancellation.clone();
+                    let id = id.clone();
+                    thread::spawn(move || {
+                        if let Err(error) = cancellation.delete_current_query() {
+                            eprintln!("failed to cancel Trino query {id}: {error}");
+                        }
+                    });
                 }
             }
             continue;

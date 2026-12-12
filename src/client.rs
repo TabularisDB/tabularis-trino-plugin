@@ -77,8 +77,13 @@ struct CancellationHttpContext {
 
 impl QueryCancellation {
     pub fn cancel(&self) -> Result<(), PluginError> {
-        self.cancelled.store(true, Ordering::SeqCst);
+        self.mark_cancelled();
         self.delete_current_query()
+    }
+
+    /// Mark the query immediately, returning true for the first cancel notification.
+    pub(crate) fn mark_cancelled(&self) -> bool {
+        !self.cancelled.swap(true, Ordering::SeqCst)
     }
 
     /// Release the tracked Trino query without marking it as cancelled by
@@ -87,7 +92,7 @@ impl QueryCancellation {
         self.delete_current_query()
     }
 
-    fn delete_current_query(&self) -> Result<(), PluginError> {
+    pub(crate) fn delete_current_query(&self) -> Result<(), PluginError> {
         // Keep this lock through DELETE so the query worker cannot race us
         // into sending a second cancellation request for the same nextUri.
         let mut current_query = self
