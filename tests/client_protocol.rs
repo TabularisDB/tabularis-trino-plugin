@@ -863,63 +863,96 @@ fn get_views_returns_view_names_in_the_selected_schema() {
 
 #[test]
 fn get_view_definition_returns_the_definition_string() {
-    let server = MockServer::start(vec![MockResponse::json(
-        "POST",
-        "/v1/statement",
-        json!({
-            "columns": [{"name": "view_definition", "type": "varchar"}],
-            "data": [["SELECT dec_col FROM types_test"]]
-        }),
-    )]);
-    let params = json!({
-        "params": {
-            "driver": "trino",
-            "host": format!("http://{}", server.address),
-            "database": "memory",
-            "username": "tester"
-        },
-        "schema": "demo",
-        "view": "v_types"
-    });
+    for key in ["view_name", "view"] {
+        let server = MockServer::start(vec![MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "columns": [{"name": "view_definition", "type": "varchar"}],
+                "data": [["SELECT dec_col FROM types_test"]]
+            }),
+        )]);
+        let params = json!({
+            "params": {
+                "driver": "trino",
+                "host": format!("http://{}", server.address),
+                "database": "memory",
+                "username": "tester"
+            },
+            "schema": "demo",
+            (key): "v_types"
+        });
 
-    let response = metadata_handler::get_view_definition(json!(16), &params);
+        let response = metadata_handler::get_view_definition(json!(16), &params);
 
-    assert_eq!(response["result"], "SELECT dec_col FROM types_test");
-    server.finish();
+        assert_eq!(
+            response["result"], "SELECT dec_col FROM types_test",
+            "{key}"
+        );
+        assert!(
+            server.finish()[0].contains("table_name = 'v_types'"),
+            "{key}"
+        );
+    }
 }
 
 #[test]
 fn get_view_columns_uses_the_view_name_for_column_discovery() {
-    let server = MockServer::start(vec![MockResponse::json(
-        "POST",
-        "/v1/statement",
-        json!({
-            "columns": [
-                {"name": "column_name", "type": "varchar"},
-                {"name": "data_type", "type": "varchar"},
-                {"name": "is_nullable", "type": "varchar"},
-                {"name": "column_default", "type": "varchar"}
-            ],
-            "data": [["dec_col", "decimal(38, 9)", "YES", null]]
-        }),
-    )]);
-    let params = json!({
-        "params": {
-            "driver": "trino",
-            "host": format!("http://{}", server.address),
-            "database": "memory",
-            "username": "tester"
-        },
-        "schema": "demo",
-        "view": "v_types"
-    });
+    for key in ["view_name", "view"] {
+        let server = MockServer::start(vec![MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "columns": [
+                    {"name": "column_name", "type": "varchar"},
+                    {"name": "data_type", "type": "varchar"},
+                    {"name": "is_nullable", "type": "varchar"},
+                    {"name": "column_default", "type": "varchar"}
+                ],
+                "data": [["dec_col", "decimal(38, 9)", "YES", null]]
+            }),
+        )]);
+        let params = json!({
+            "params": {
+                "driver": "trino",
+                "host": format!("http://{}", server.address),
+                "database": "memory",
+                "username": "tester"
+            },
+            "schema": "demo",
+            (key): "v_types"
+        });
 
-    let response = metadata_handler::get_view_columns(json!(17), &params);
+        let response = metadata_handler::get_view_columns(json!(17), &params);
 
-    assert_eq!(response["result"][0]["name"], "dec_col");
-    assert_eq!(response["result"][0]["is_nullable"], true);
-    let requests = server.finish();
-    assert!(requests[0].contains("table_name = 'v_types'"));
+        assert_eq!(response["result"][0]["name"], "dec_col", "{key}");
+        assert_eq!(response["result"][0]["is_nullable"], true, "{key}");
+        assert!(
+            server.finish()[0].contains("table_name = 'v_types'"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn view_metadata_rejects_missing_and_blank_view_names() {
+    for params in [
+        json!({"schema": "demo"}),
+        json!({"schema": "demo", "view_name": " "}),
+        json!({"schema": "demo", "view": " "}),
+    ] {
+        for discover in [
+            metadata_handler::get_view_definition,
+            metadata_handler::get_view_columns,
+        ] {
+            let response = discover(json!(18), &params);
+            assert_eq!(response["error"]["code"], -32602, "{params}");
+            assert!(response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("view name is required"));
+        }
+    }
 }
 
 #[test]

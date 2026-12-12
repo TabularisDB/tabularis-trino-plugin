@@ -232,16 +232,21 @@ pub fn get_views(id: Value, request_params: &Value) -> Value {
     }
 }
 
+fn requested_view(request_params: &Value) -> Option<&str> {
+    // Tabularis sends view_name; the plugin guide used view.
+    request_params
+        .get("view_name")
+        .or_else(|| request_params.get("view"))
+        .and_then(Value::as_str)
+        .filter(|view| !view.trim().is_empty())
+}
+
 pub fn get_view_definition(id: Value, request_params: &Value) -> Value {
     let schema = match selected_schema(request_params) {
         Ok(schema) => schema,
         Err(message) => return error_response(id, -32602, message),
     };
-    let Some(view) = request_params
-        .get("view")
-        .and_then(Value::as_str)
-        .filter(|view| !view.trim().is_empty())
-    else {
+    let Some(view) = requested_view(request_params) else {
         return error_response(
             id,
             -32602,
@@ -281,7 +286,7 @@ pub fn get_view_definition(id: Value, request_params: &Value) -> Value {
 }
 
 pub fn get_view_columns(id: Value, request_params: &Value) -> Value {
-    let Some(view) = request_params.get("view").and_then(Value::as_str) else {
+    let Some(view) = requested_view(request_params) else {
         return error_response(id, -32602, "view name is required to request its columns");
     };
     let mut params = request_params.clone();
