@@ -1348,10 +1348,12 @@ fn cancellation_during_statement_submission_cancels_after_trino_returns_next_uri
 }
 
 #[test]
-fn stdio_cancel_notification_is_handled_while_execute_query_is_running() {
+fn stdio_stays_responsive_while_cancel_delete_is_pending() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind cancellation server");
     let address = listener.local_addr().expect("server address").to_string();
     let (get_started_tx, get_started_rx) = mpsc::channel();
+    let (delete_started_tx, delete_started_rx) = mpsc::channel();
+    let (release_delete_tx, release_delete_rx) = mpsc::channel();
     let server = thread::spawn(move || {
         let (mut submit, _) = listener.accept().expect("accept statement");
         assert!(read_request(&mut submit).starts_with("POST /v1/statement "));
@@ -1370,6 +1372,10 @@ fn stdio_cancel_notification_is_handled_while_execute_query_is_running() {
 
         let (mut cancel, _) = listener.accept().expect("accept cancellation");
         assert!(read_request(&mut cancel).starts_with("DELETE /v1/statement/q/1 "));
+        delete_started_tx.send(()).expect("notify plugin test");
+        release_delete_rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("DELETE stays pending until the plugin answers ping");
         write_response(
             &mut cancel,
             &MockResponse::raw("DELETE", "/v1/statement/q/1", 204, "No Content", ""),
@@ -1411,16 +1417,32 @@ fn stdio_cancel_notification_is_handled_while_execute_query_is_running() {
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("plugin should request a result page");
     writeln!(stdin, "{cancel}").expect("send cancellation notification");
+    delete_started_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("plugin should send the DELETE");
+    let ping = json!({"jsonrpc": "2.0", "id": 43, "method": "ping"});
+    writeln!(stdin, "{ping}").expect("ping the plugin while DELETE is pending");
 
     let stdout = plugin.stdout.take().expect("plugin stdout");
     let (response_tx, response_rx) = mpsc::channel();
     let reader = thread::spawn(move || {
-        let mut line = String::new();
-        BufReader::new(stdout)
-            .read_line(&mut line)
-            .expect("read plugin response");
-        response_tx.send(line).expect("deliver plugin response");
+        for line in BufReader::new(stdout).lines() {
+            response_tx
+                .send(line.expect("read plugin response"))
+                .expect("deliver plugin response");
+        }
     });
+    let ping_response = response_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("plugin should answer ping while DELETE is pending");
+    assert_eq!(
+        serde_json::from_str::<Value>(&ping_response).expect("valid ping response"),
+        json!({"jsonrpc": "2.0", "id": 43, "result": null})
+    );
+    release_delete_tx
+        .send(())
+        .expect("release the pending DELETE");
+
     let response = response_rx
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("plugin should reply to the original request");
