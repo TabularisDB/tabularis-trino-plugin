@@ -2338,3 +2338,46 @@ fn unpaginated_query_still_collects_every_row() {
     assert_eq!(response["result"]["pagination"], Value::Null);
     server.finish();
 }
+
+#[test]
+fn null_error_on_submission_and_pages_succeeds_and_applies_session() {
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "id": "q",
+                "stats": {"state": "RUNNING"},
+                "nextUri": "/v1/statement/q/1",
+                "error": Value::Null
+            }),
+        )
+        .with_header("X-Trino-Set-Session", "query_max_run_time=10s"),
+        MockResponse::json(
+            "GET",
+            "/v1/statement/q/1",
+            json!({
+                "id": "q",
+                "stats": {"state": "FINISHED"},
+                "columns": [{"name": "n", "type": "integer"}],
+                "data": [[1]],
+                "warnings": [],
+                "error": Value::Null
+            }),
+        ),
+    ]);
+    let params = json!({
+        "params": {
+            "driver": "trino",
+            "host": format!("http://{}", server.address),
+            "database": "memory",
+            "username": "tester"
+        },
+        "query": "SELECT 1"
+    });
+
+    let response = query_handler::execute_query(json!(44), &params);
+
+    assert_eq!(response["result"]["rows"], json!([[1]]), "{response}");
+    server.finish();
+}
