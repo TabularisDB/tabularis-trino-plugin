@@ -52,3 +52,33 @@ impl ConnectionParams {
 pub fn inner_params(value: &Value) -> &Value {
     value.get("params").unwrap_or(&Value::Null)
 }
+
+/// Active Trino query mapped to the Tabularis host `ServerSession` contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSession {
+    pub id: String,
+    pub user: String,
+    pub host: Option<String>,
+    pub database: Option<String>,
+    pub command: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub state: Option<String>,
+    pub query: Option<String>,
+    pub is_current: bool,
+}
+
+impl ServerSession {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "id": self.id,
+            "user": self.user,
+            "host": self.host,
+            "database": self.database,
+            "command": self.command,
+            "duration_ms": self.duration_ms,
+            "state": self.state,
+            "query": self.query,
+            "is_current": self.is_current,
+        })
+    }
+}

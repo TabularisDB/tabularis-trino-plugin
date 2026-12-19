@@ -2,6 +2,7 @@ pub mod crud;
 pub mod ddl;
 pub mod metadata;
 pub mod query;
+pub mod sessions;
 
 use serde_json::Value;
 

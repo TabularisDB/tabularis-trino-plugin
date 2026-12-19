@@ -52,7 +52,8 @@
     "create_foreign_keys": false,
     "manage_tables": false,
     "readonly": true,
-    "supports_ssl": true
+    "supports_ssl": true,
+    "server_sessions": true
   },
   "data_types": [
     {

@@ -4,7 +4,7 @@
 //! from the `nextUri` returned by Trino. The client keeps the last `nextUri`
 //! so callers can cancel an in-flight query with `cancel_query`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, TryLockError};
@@ -36,6 +36,48 @@ static TRINO_SESSION_PROPERTIES: OnceLock<Mutex<HashMap<SessionKey, BTreeMap<Str
 
 fn session_properties() -> &'static Mutex<HashMap<SessionKey, BTreeMap<String, String>>> {
     TRINO_SESSION_PROPERTIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Process-wide registry of Trino `query_id`s currently executing through this
+/// plugin process, keyed by coordinator statement endpoint. Used by
+/// `list_server_sessions` to mark sibling in-flight Tabularis queries with
+/// `is_current: true`.
+static ACTIVE_QUERIES: OnceLock<Mutex<HashMap<String, HashSet<String>>>> = OnceLock::new();
+
+fn active_queries() -> &'static Mutex<HashMap<String, HashSet<String>>> {
+    ACTIVE_QUERIES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+struct ActiveQueryGuard {
+    endpoint: String,
+    query_id: String,
+}
+
+impl ActiveQueryGuard {
+    fn register(endpoint: &str, query_id: &str) -> Self {
+        if let Ok(mut map) = active_queries().lock() {
+            map.entry(endpoint.to_string())
+                .or_default()
+                .insert(query_id.to_string());
+        }
+        Self {
+            endpoint: endpoint.to_string(),
+            query_id: query_id.to_string(),
+        }
+    }
+}
+
+impl Drop for ActiveQueryGuard {
+    fn drop(&mut self) {
+        if let Ok(mut map) = active_queries().lock() {
+            if let Some(ids) = map.get_mut(&self.endpoint) {
+                ids.remove(&self.query_id);
+                if ids.is_empty() {
+                    map.remove(&self.endpoint);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -670,6 +712,17 @@ impl Client {
         self.cancellation = cancellation;
     }
 
+    /// Return the Trino `query_id`s currently in flight on this plugin process
+    /// for the same coordinator endpoint.
+    pub fn active_query_ids(&self) -> Vec<String> {
+        let Ok(map) = active_queries().lock() else {
+            return Vec::new();
+        };
+        map.get(self.endpoint.as_str())
+            .map(|ids| ids.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Submit SQL and collect all result pages until Trino removes `nextUri`.
     pub fn run_query(&mut self, sql: &str) -> Result<QueryResult, PluginError> {
         self.run_query_with_schema(sql, None)
@@ -756,6 +809,7 @@ impl Client {
             self.read_response(response, RequestKind::Submission).await
         })?;
         let mut result = QueryResult::default();
+        let mut _active_query_guard: Option<ActiveQueryGuard> = None;
         loop {
             let next_url = page
                 .get("nextUri")
@@ -768,6 +822,12 @@ impl Client {
                 return Err(Self::cancelled_error());
             }
             self.collect_page(&page, &mut result, window)?;
+            if _active_query_guard.is_none() {
+                if let Some(query_id) = result.query_id.as_deref() {
+                    _active_query_guard =
+                        Some(ActiveQueryGuard::register(self.endpoint.as_str(), query_id));
+                }
+            }
             if next_url.is_some()
                 && result.update_type.is_none()
                 && window.is_some_and(|window| window.is_satisfied_by(result.rows_seen))

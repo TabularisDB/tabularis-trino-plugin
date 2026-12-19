@@ -19,6 +19,9 @@ pub fn uses_coordinator_for_metadata(method: &str) -> bool {
             | "get_view_columns"
             | "get_schema_snapshot"
             | "get_all_columns_batch"
+            | "list_server_sessions"
+            | "cancel_server_session"
+            | "terminate_server_session"
     )
 }
 
@@ -94,6 +97,11 @@ pub fn handle_line_with_cancellation(line: &str, cancellation: Option<QueryCance
         "get_create_foreign_key_sql" => handlers::ddl::get_create_foreign_key_sql(id, &params),
         "drop_index" => handlers::ddl::drop_index(id, &params),
         "drop_foreign_key" => handlers::ddl::drop_foreign_key(id, &params),
+
+        // Server sessions.
+        "list_server_sessions" => handlers::sessions::list_server_sessions(id, &params),
+        "cancel_server_session" => handlers::sessions::cancel_server_session(id, &params),
+        "terminate_server_session" => handlers::sessions::terminate_server_session(id, &params),
 
         other => not_implemented(id, other),
     }
