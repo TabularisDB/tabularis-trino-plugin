@@ -23,17 +23,32 @@ pub fn uses_coordinator_for_metadata(method: &str) -> bool {
 }
 
 /// Parse one JSON-RPC line and return the response value (serialised
-/// downstream by `main.rs`). Never panics — parse errors and method
-/// failures are surfaced as JSON-RPC error responses.
-pub fn handle_line(line: &str) -> Value {
+/// downstream by `main.rs`), or `None` when the line is a notification.
+/// Never panics — parse errors and method failures are surfaced as JSON-RPC
+/// error responses.
+pub fn handle_line(line: &str) -> Option<Value> {
     handle_line_with_cancellation(line, None)
 }
 
-pub fn handle_line_with_cancellation(line: &str, cancellation: Option<QueryCancellation>) -> Value {
+pub fn handle_line_with_cancellation(
+    line: &str,
+    cancellation: Option<QueryCancellation>,
+) -> Option<Value> {
     let request: Value = match serde_json::from_str(line) {
         Ok(v) => v,
-        Err(err) => return error_response(Value::Null, -32700, &format!("parse error: {err}")),
+        Err(err) => {
+            return Some(error_response(
+                Value::Null,
+                -32700,
+                &format!("parse error: {err}"),
+            ))
+        }
     };
+
+    // JSON-RPC 2.0 §4.1: a request object without an `id` member is a
+    // notification — dispatch it, but never answer. An explicit `"id": null`
+    // is still a request and keeps its reply.
+    let notification = request.get("method").is_some() && request.get("id").is_none();
 
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let method = request
@@ -43,7 +58,7 @@ pub fn handle_line_with_cancellation(line: &str, cancellation: Option<QueryCance
         .to_string();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
 
-    match method.as_str() {
+    let response = match method.as_str() {
         "initialize" => ok_response(id, Value::Null),
         "ping" => ok_response(id, Value::Null),
         "test_connection" => handlers::query::test_connection(id, &params),
@@ -96,7 +111,9 @@ pub fn handle_line_with_cancellation(line: &str, cancellation: Option<QueryCance
         "drop_foreign_key" => handlers::ddl::drop_foreign_key(id, &params),
 
         other => not_implemented(id, other),
-    }
+    };
+
+    (!notification).then_some(response)
 }
 
 pub fn ok_response(id: Value, result: Value) -> Value {
