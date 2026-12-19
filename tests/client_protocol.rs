@@ -1471,9 +1471,39 @@ fn execute_query_honors_an_explicit_offset() {
     let response = query_handler::execute_query(json!(19), &params);
 
     assert_eq!(response["result"]["rows"], json!([[4], [5]]));
+    assert_eq!(response["result"]["pagination"]["page"], 2);
     assert_eq!(response["result"]["pagination"]["total_rows"], 5);
     assert_eq!(response["result"]["pagination"]["has_more"], false);
     server.finish();
+}
+
+#[test]
+fn explicit_offset_must_fit_a_one_based_page_before_submission() {
+    let row = || {
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({"columns": [{"name": "n", "type": "bigint"}], "data": [[1]]}),
+        )
+    };
+    let server = MockServer::start(vec![row(), row()]);
+    let mut params = paged_query_params(&server.address, "SELECT 99", 1, 1);
+    params["offset"] = json!(u64::MAX);
+    let rejected = query_handler::execute_query(json!(1), &params);
+    assert_eq!(rejected["id"], 1);
+    assert_eq!(rejected["error"]["code"], -32602);
+
+    params["query"] = json!("SELECT 1");
+    for (offset, limit, page) in [(u64::MAX - 1, 1, u64::MAX), (u64::MAX, 2, u64::MAX / 2 + 1)] {
+        params["offset"] = json!(offset);
+        params["limit"] = json!(limit);
+        let response = query_handler::execute_query(json!(2), &params);
+        assert_eq!(response["result"]["pagination"]["page"], page);
+        assert_eq!(response["result"]["rows"], json!([]));
+    }
+    for request in server.finish() {
+        assert!(request.ends_with("SELECT 1"));
+    }
 }
 
 #[test]
