@@ -1035,10 +1035,11 @@ impl Client {
                 PluginError::internal(format!("Trino returned invalid JSON: {err}"))
             }
         })?;
-        if page.get("error").is_none() {
+        let error = page.get("error").filter(|value| !value.is_null());
+        if error.is_none() {
             self.apply_session_updates(&cleared_sessions, &set_sessions)?;
         }
-        if let Some(error) = page.get("error") {
+        if let Some(error) = error {
             let name = error
                 .get("errorName")
                 .and_then(Value::as_str)
