@@ -282,6 +282,58 @@ fn query_values_preserve_decimal_and_large_integer_precision_in_nested_types() {
 }
 
 #[test]
+fn query_values_preserve_decimals_in_row_fields_with_spacing_and_quoted_names() {
+    let body = r#"{
+        "columns": [
+            {"name":"anonymous_spaced","type":"row(decimal(20, 9))"},
+            {"name":"anonymous_compact","type":"row(decimal(20,9))"},
+            {"name":"named","type":"row(amount decimal(20, 9))"},
+            {"name":"quoted","type":"row(\"amount\" decimal(20, 9))"},
+            {"name":"escaped","type":"row(\"a\"\"b\" decimal(20, 9))"},
+            {"name":"array","type":"array(row(decimal(20, 9)))"},
+            {"name":"map","type":"map(varchar,row(decimal(20, 9)))"},
+            {"name":"mixed","type":"row(decimal(20, 9), varchar)"}
+        ],
+        "data": [[
+            [1234567890.123456789],
+            [1234567890.123456789],
+            [1234567890.123456789],
+            {"amount":1234567890.123456789},
+            {"a\"b":1234567890.123456789},
+            [[1234567890.123456789]],
+            {"sample":[1234567890.123456789]},
+            [-1234567890.123456789, null]
+        ]]
+    }"#;
+    let server = MockServer::start(vec![MockResponse::raw(
+        "POST",
+        "/v1/statement",
+        200,
+        "OK",
+        body,
+    )]);
+    let mut client = server.client();
+    let result = client
+        .run_query("SELECT typed_row_values")
+        .expect("query succeeds");
+
+    assert_eq!(
+        result.rows,
+        [json!([
+            ["1234567890.123456789"],
+            ["1234567890.123456789"],
+            ["1234567890.123456789"],
+            {"amount": "1234567890.123456789"},
+            {"a\"b": "1234567890.123456789"},
+            [["1234567890.123456789"]],
+            {"sample": ["1234567890.123456789"]},
+            ["-1234567890.123456789", null]
+        ])]
+    );
+    server.finish();
+}
+
+#[test]
 fn retries_transient_result_fetch_statuses() {
     let server = MockServer::start(vec![
         MockResponse::json("POST", "/v1/statement", json!({"nextUri": "/page"})),

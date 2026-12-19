@@ -1494,7 +1494,7 @@ fn preserve_value(value: &mut Value, type_name: &str) {
                 .iter()
                 .map(|field| (row_field_name(field), row_field_type(field)))
             {
-                if let Some(item) = name.and_then(|name| values.get_mut(name)) {
+                if let Some(item) = name.and_then(|name| values.get_mut(&name)) {
                     preserve_value(item, field_type);
                 }
             }
@@ -1532,27 +1532,58 @@ fn type_arguments<'a>(type_name: &'a str, base: &str) -> Option<Vec<&'a str>> {
     Some(arguments)
 }
 
-fn row_field_name(field: &str) -> Option<&str> {
+fn row_field_name(field: &str) -> Option<String> {
     let field = field.trim_start();
-    if let Some(quoted) = field.strip_prefix('"') {
-        let end = quoted.find('"')?;
-        return Some(&quoted[..end]);
+    if field.starts_with('"') {
+        return quoted_row_field(field).map(|(name, _)| name);
     }
-    let end = field.find(char::is_whitespace)?;
-    Some(&field[..end])
+    let end = top_level_whitespace(field)?;
+    Some(field[..end].to_string())
 }
 
 fn row_field_type(field: &str) -> &str {
     let field = field.trim_start();
-    if let Some(quoted) = field.strip_prefix('"') {
-        if let Some(end) = quoted.find('"') {
-            return quoted[end + 1..].trim_start();
-        }
+    if field.starts_with('"') {
+        return quoted_row_field(field).map_or(field, |(_, field_type)| field_type);
     }
-    if let Some(end) = field.find(char::is_whitespace) {
+    if let Some(end) = top_level_whitespace(field) {
         return field[end..].trim_start();
     }
     field
+}
+
+fn top_level_whitespace(value: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (position, character) in value.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            character if character.is_whitespace() && depth == 0 => return Some(position),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn quoted_row_field(field: &str) -> Option<(String, &str)> {
+    let bytes = field.as_bytes();
+    let mut name = String::new();
+    let mut start = 1;
+    let mut position = 1;
+    while position < bytes.len() {
+        if bytes[position] == b'"' {
+            name.push_str(&field[start..position]);
+            if bytes.get(position + 1) == Some(&b'"') {
+                name.push('"');
+                position += 2;
+                start = position;
+                continue;
+            }
+            return Some((name, field[position + 1..].trim_start()));
+        }
+        position += 1;
+    }
+    None
 }
 
 fn preserve_unsafe_integers(value: &mut Value) {
