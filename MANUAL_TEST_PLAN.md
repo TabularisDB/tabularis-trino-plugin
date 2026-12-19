@@ -215,6 +215,11 @@ Expected: a JSON-RPC success response with rows `n = 11` through `n = 15`,
 The plugin stops reading once row 16 shows that more rows exist, so it does
 not download the remaining 99,984 rows.
 
+Repeat with `"limit":1,"offset":18446744073709551615`. The one-based page
+would exceed the range of a 64-bit unsigned integer. Expect JSON-RPC error
+`-32602` with the same request ID and no statement sent to Trino. Reduce the
+offset by one and expect an empty page numbered `18446744073709551615`.
+
 ## 9. Stop the fixture
 
 ```sh

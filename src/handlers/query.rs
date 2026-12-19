@@ -76,7 +76,16 @@ pub fn execute_query_with_cancellation(
             .unwrap_or(0)
     });
     let page = match (explicit_offset, limit) {
-        (Some(offset), Some(page_size)) => offset / page_size + 1,
+        (Some(offset), Some(page_size)) => {
+            let Some(page) = (offset / page_size).checked_add(1) else {
+                return error_response(
+                    id,
+                    -32602,
+                    "'offset' and 'limit' produce a page number too large to represent",
+                );
+            };
+            page
+        }
         _ => page,
     };
 
