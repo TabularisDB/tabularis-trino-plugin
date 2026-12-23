@@ -14,7 +14,9 @@ jobs:
   rust-checks:
     name: Rust checks (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # macOS hosted runners can take longer to provision or enter the queue.
+    # Keep the job alive long enough to avoid timing out before Rust checks start.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
