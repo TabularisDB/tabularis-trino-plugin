@@ -2461,3 +2461,66 @@ fn unpaginated_query_still_collects_every_row() {
     assert_eq!(response["result"]["pagination"], Value::Null);
     server.finish();
 }
+
+#[test]
+fn null_error_on_submission_and_pages_succeeds_and_applies_session() {
+    let server = MockServer::start(vec![
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "id": "q",
+                "stats": {"state": "RUNNING"},
+                "nextUri": "/v1/statement/q/1",
+                "error": Value::Null
+            }),
+        )
+        .with_header("X-Trino-Set-Session", "query_max_run_time=10s"),
+        MockResponse::json(
+            "GET",
+            "/v1/statement/q/1",
+            json!({
+                "id": "q",
+                "stats": {"state": "FINISHED"},
+                "columns": [{"name": "n", "type": "integer"}],
+                "data": [[1]],
+                "warnings": [],
+                "error": Value::Null
+            }),
+        ),
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "id": "q2",
+                "stats": {"state": "FINISHED"},
+                "columns": [{"name": "n", "type": "integer"}],
+                "data": [[2]],
+                "warnings": [],
+                "error": Value::Null
+            }),
+        ),
+    ]);
+    let host = format!("http://{}", server.address);
+    let session_id = "null-error-session-persistence";
+    let first = query_handler::execute_query(
+        json!(44),
+        &session_query_params(&host, session_id, "SELECT 1"),
+    );
+    assert_eq!(first["result"]["rows"], json!([[1]]), "{first}");
+
+    let second = query_handler::execute_query(
+        json!(45),
+        &session_query_params(&host, session_id, "SELECT 2"),
+    );
+    assert_eq!(second["result"]["rows"], json!([[2]]), "{second}");
+
+    let requests = server.finish();
+    assert!(
+        requests[2]
+            .to_ascii_lowercase()
+            .contains("x-trino-session: query_max_run_time=10s"),
+        "expected persisted session header on second POST, got: {}",
+        requests[2]
+    );
+}
