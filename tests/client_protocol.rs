@@ -2365,19 +2365,39 @@ fn null_error_on_submission_and_pages_succeeds_and_applies_session() {
                 "error": Value::Null
             }),
         ),
+        MockResponse::json(
+            "POST",
+            "/v1/statement",
+            json!({
+                "id": "q2",
+                "stats": {"state": "FINISHED"},
+                "columns": [{"name": "n", "type": "integer"}],
+                "data": [[2]],
+                "warnings": [],
+                "error": Value::Null
+            }),
+        ),
     ]);
-    let params = json!({
-        "params": {
-            "driver": "trino",
-            "host": format!("http://{}", server.address),
-            "database": "memory",
-            "username": "tester"
-        },
-        "query": "SELECT 1"
-    });
+    let host = format!("http://{}", server.address);
+    let session_id = "null-error-session-persistence";
+    let first = query_handler::execute_query(
+        json!(44),
+        &session_query_params(&host, session_id, "SELECT 1"),
+    );
+    assert_eq!(first["result"]["rows"], json!([[1]]), "{first}");
 
-    let response = query_handler::execute_query(json!(44), &params);
+    let second = query_handler::execute_query(
+        json!(45),
+        &session_query_params(&host, session_id, "SELECT 2"),
+    );
+    assert_eq!(second["result"]["rows"], json!([[2]]), "{second}");
 
-    assert_eq!(response["result"]["rows"], json!([[1]]), "{response}");
-    server.finish();
+    let requests = server.finish();
+    assert!(
+        requests[2]
+            .to_ascii_lowercase()
+            .contains("x-trino-session: query_max_run_time=10s"),
+        "expected persisted session header on second POST, got: {}",
+        requests[2]
+    );
 }
