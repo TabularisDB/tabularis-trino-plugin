@@ -96,3 +96,33 @@ fn appends_the_statement_endpoint_to_the_path_prefix() {
         );
     }
 }
+
+#[test]
+fn bare_and_bracketed_ipv6_hosts_resolve_to_the_same_endpoint() {
+    for (host, port, secure, expected) in [
+        ("::1", Some(8080), false, "http://[::1]:8080/"),
+        ("[::1]", Some(8080), false, "http://[::1]:8080/"),
+        ("::1", None, false, "http://[::1]:8080/"),
+        ("::1", Some(8443), true, "https://[::1]:8443/"),
+        (
+            "2001:db8::10",
+            Some(9000),
+            false,
+            "http://[2001:db8::10]:9000/",
+        ),
+        ("http://[::1]:9090", Some(8080), false, "http://[::1]:9090/"),
+        ("127.0.0.1", Some(8080), false, "http://127.0.0.1:8080/"),
+        (
+            "trino.example.com",
+            Some(8080),
+            false,
+            "http://trino.example.com:8080/",
+        ),
+    ] {
+        assert_eq!(
+            coordinator_url(host, port, secure).unwrap().as_str(),
+            expected,
+            "{host}"
+        );
+    }
+}

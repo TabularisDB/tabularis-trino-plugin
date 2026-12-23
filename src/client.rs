@@ -1417,6 +1417,12 @@ fn coordinator_url(
     } else {
         let scheme = if secure { "https" } else { "http" };
         let port = port.unwrap_or(DEFAULT_PORT);
+        // An IPv6 literal needs brackets to be followed by a port in a URL.
+        let host = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{host}]")
+        } else {
+            host.to_string()
+        };
         reqwest::Url::parse(&format!("{scheme}://{host}:{port}/"))
             .map_err(|err| PluginError::invalid_params(format!("invalid Trino host: {err}")))
     }
