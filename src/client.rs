@@ -728,8 +728,8 @@ impl Client {
         self.run_query_with_schema(sql, None)
     }
 
-    /// Submit SQL with an optional schema context overriding the connection's
-    /// default schema. Catalog context comes from `ConnectionParams::database`.
+    /// Submit SQL with the optional schema supplied by the request.
+    /// The connection's `ConnectionParams::database` supplies the catalog.
     pub fn run_query_with_schema(
         &mut self,
         sql: &str,
