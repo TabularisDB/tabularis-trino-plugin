@@ -277,7 +277,8 @@ Tabularis to `127.0.0.1:5432` with catalog `memory`, username `tester`, and no
 password. The in-memory catalog is cleared when the container is recreated;
 rerun the seed script after a restart.
 
-Run the JSON-RPC fixture checks with:
+The JSON-RPC fixture checks additionally require Bash, Docker Compose, `curl`,
+Python 3 (`python3`), and Cargo (from the Rust toolchain). Run them with:
 
 ```sh
 ./scripts/e2e-fixture-test.sh
