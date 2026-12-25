@@ -224,9 +224,12 @@ Trino user's permissions.
 | Grid editing and CRUD | Not supported; plugin is read-only |
 | DDL actions | Not supported |
 | Visual EXPLAIN | Not supported |
+| List server sessions | Supported (`list_server_sessions`); active Trino queries from `system.runtime.queries`, subject to the connected user's Trino permissions |
+| Cancel server session | Supported (`cancel_server_session`); cancels an active Trino query by query ID through `system.runtime.kill_query`, subject to permission to kill that query |
+| Terminate server session | Supported (`terminate_server_session`); terminates an active Trino query by query ID through `system.runtime.kill_query`, subject to permission to kill that query |
 | Presto | Not evaluated |
 
-Indexes, foreign keys, and routines are not exposed by this release. Unsupported
+Server session operations target active Trino queries, not editor sessions, and the host must expose the server sessions capability. Indexes, foreign keys, and routines are not exposed by this release. Unsupported
 methods return the plugin protocol's not-implemented response.
 
 ## Building from Source
