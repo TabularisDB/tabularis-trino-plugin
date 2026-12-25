@@ -11,8 +11,46 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Detect Markdown-only changes
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.classify.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed files
+        id: classify
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # HEAD is the proposed merge on pull requests and the pushed tip on pushes.
+          # If the comparison is unavailable or empty, leave the full checks enabled.
+          [[ -n "$BASE_SHA" ]] || exit 0
+          paths=$(mktemp)
+          trap 'rm -f "$paths"' EXIT
+          if ! git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- > "$paths"; then
+            echo "::warning::Could not determine changed files; running full CI."
+            exit 0
+          fi
+          [[ -s "$paths" ]] || exit 0
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              *.md) ;;
+              *) exit 0 ;;
+            esac
+          done < "$paths"
+          echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+
   rust-checks:
     name: Rust checks (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
     # macOS hosted runners can take longer to provision or enter the queue.
     # Keep the job alive long enough to avoid timing out before Rust checks start.
@@ -47,6 +85,8 @@ jobs:
 
   trino-e2e:
     name: Live Trino E2E
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
