@@ -47,8 +47,8 @@ impl ConnectionParams {
     }
 }
 
-/// Extract the nested `params` object every RPC method receives.
-/// Tabularis wraps connection params in `params.params`.
+/// Extract the nested `params` object for RPCs that take connection settings.
+/// Tabularis sends these settings in `params.params`.
 pub fn inner_params(value: &Value) -> &Value {
     value.get("params").unwrap_or(&Value::Null)
 }

@@ -2,7 +2,9 @@
 
 /// Wrap a SELECT with LIMIT/OFFSET. Page numbers are 1-indexed.
 ///
-/// ```
+/// Illustrative example using the internal helper.
+///
+/// ```text
 /// assert_eq!(
 ///   paginate("SELECT * FROM users", 2, 50),
 ///   "SELECT * FROM users LIMIT 50 OFFSET 50"

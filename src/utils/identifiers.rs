@@ -3,7 +3,9 @@
 /// Quote an identifier using the given quote character, doubling any
 /// occurrences of that character inside the identifier to escape them.
 ///
-/// ```
+/// Illustrative example using the internal helper.
+///
+/// ```text
 /// assert_eq!(quote_identifier("users", '"'), "\"users\"");
 /// assert_eq!(quote_identifier("weird\"name", '"'), "\"weird\"\"name\"");
 /// assert_eq!(quote_identifier("items", '`'),  "`items`");
