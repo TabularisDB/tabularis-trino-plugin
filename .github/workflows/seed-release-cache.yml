@@ -1,0 +1,69 @@
+name: Seed release dependency caches
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seed-release-dependency-caches
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    name: Seed ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+
+      - name: Check existing release dependency cache
+        id: cache
+        uses: ./.github/actions/release-dependency-cache
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Build release dependencies
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Remove workspace release outputs
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          cargo clean -p trino-plugin --release --target "$RELEASE_TARGET"
+          for dir in target/release "target/$RELEASE_TARGET/release"; do
+            for binary in trino-plugin test_plugin; do
+              test ! -e "$dir/$binary"
+              test ! -e "$dir/$binary.exe"
+            done
+          done
+
+      - name: Save release dependency outputs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ${{ steps.cache.outputs.key }}
+          path: ${{ steps.cache.outputs.paths }}
