@@ -22,7 +22,7 @@ mod handlers {
 
     pub fn connect_client(request_params: &Value) -> Result<Client, PluginError> {
         let mut client =
-            Client::connect(ConnectionParams::from_value(inner_params(request_params)))?;
+            Client::connect(ConnectionParams::from_value(inner_params(request_params))?)?;
         if let Some(session_id) = request_params
             .get("session_id")
             .or_else(|| inner_params(request_params).get("session_id"))
@@ -534,7 +534,7 @@ fn an_uncancelled_result_fetch_timeout_remains_a_fetch_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let mut client = Client::connect_with_request_timeout(
-        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})),
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
         std::time::Duration::from_secs(1),
     )
     .unwrap();
@@ -692,6 +692,56 @@ fn requires_client_certificate_and_key_together() {
         Err(error) => error,
     };
     assert!(error.message.contains("requires its private key"));
+}
+
+#[test]
+fn invalid_ports_are_rejected_before_connecting() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let address = listener.local_addr().unwrap();
+    for host in [
+        "127.0.0.1".to_string(),
+        "http://127.0.0.1".to_string(),
+        format!("http://{address}"),
+    ] {
+        for port in [
+            json!(-1),
+            json!(65536),
+            json!("5432"),
+            json!(1.5),
+            json!(true),
+            json!([]),
+        ] {
+            let response = query_handler::test_connection(
+                json!(9),
+                &json!({"params": {"host": host, "port": port}}),
+            );
+            assert_eq!(response["error"]["code"], -32602, "{response}");
+            assert!(
+                response["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("port"),
+                "{response}"
+            );
+        }
+    }
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn connection_port_parsing_preserves_defaults_and_boundaries() {
+    for (input, expected) in [
+        (json!({}), None),
+        (json!({"port": null}), None),
+        (json!({"port": 0}), Some(0)),
+        (json!({"port": 65535}), Some(65535)),
+    ] {
+        assert_eq!(ConnectionParams::from_value(&input).unwrap().port, expected);
+    }
 }
 
 #[test]
@@ -1662,9 +1712,9 @@ fn failed_cancellation_does_not_mask_a_result_fetch_error() {
     });
 
     let cancellation = QueryCancellation::default();
-    let mut client = Client::connect(ConnectionParams::from_value(
-        &json!({"host": format!("http://{address}")}),
-    ))
+    let mut client = Client::connect(
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
+    )
     .unwrap();
     client.set_cancellation(cancellation.clone());
     let worker = thread::spawn(move || client.run_query("SELECT 1"));
@@ -1893,9 +1943,9 @@ fn cancel_during_failed_submission(response: MockResponse) -> error::PluginError
     });
 
     let cancellation = QueryCancellation::default();
-    let mut client = Client::connect(ConnectionParams::from_value(
-        &json!({"host": format!("http://{address}")}),
-    ))
+    let mut client = Client::connect(
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
+    )
     .unwrap();
     client.set_cancellation(cancellation.clone());
     let worker = thread::spawn(move || client.run_query("INSERT INTO audit_retry VALUES (17)"));

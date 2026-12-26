@@ -22,7 +22,7 @@ mod handlers {
 
     pub fn connect_client(request_params: &Value) -> Result<Client, PluginError> {
         let mut client =
-            Client::connect(ConnectionParams::from_value(inner_params(request_params)))?;
+            Client::connect(ConnectionParams::from_value(inner_params(request_params))?)?;
         if let Some(session_id) = request_params
             .get("session_id")
             .or_else(|| inner_params(request_params).get("session_id"))

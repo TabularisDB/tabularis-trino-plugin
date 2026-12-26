@@ -131,7 +131,7 @@ fn connect_for_sessions(request_params: &Value) -> Result<Client, PluginError> {
     // Do not call `handlers::connect_client` here: for cancel/terminate RPCs,
     // `request_params["session_id"]` is the target Trino query ID, not a host
     // session property bucket.
-    Client::connect(ConnectionParams::from_value(inner_params(request_params)))
+    Client::connect(ConnectionParams::from_value(inner_params(request_params))?)
 }
 
 pub fn list_server_sessions(id: Value, request_params: &Value) -> Value {

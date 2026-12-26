@@ -5,6 +5,8 @@
 
 use serde_json::Value;
 
+use crate::error::PluginError;
+
 #[derive(Debug, Clone)]
 pub struct ConnectionParams {
     pub driver: Option<String>,
@@ -20,19 +22,26 @@ pub struct ConnectionParams {
 }
 
 impl ConnectionParams {
-    pub fn from_value(value: &Value) -> Self {
+    pub fn from_value(value: &Value) -> Result<Self, PluginError> {
         let obj = value.as_object();
         let get_str = |k: &str| {
             obj.and_then(|o| o.get(k))
                 .and_then(Value::as_str)
                 .map(str::to_string)
         };
-        let port = obj
-            .and_then(|o| o.get("port"))
-            .and_then(Value::as_u64)
-            .and_then(|p| u16::try_from(p).ok());
+        let port = match obj.and_then(|o| o.get("port")) {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_u64()
+                    .and_then(|p| u16::try_from(p).ok())
+                    .ok_or_else(|| {
+                        PluginError::invalid_params("port must be an integer from 0 to 65535")
+                    })?,
+            ),
+        };
 
-        Self {
+        Ok(Self {
             driver: get_str("driver"),
             host: get_str("host"),
             port,
@@ -43,7 +52,7 @@ impl ConnectionParams {
             ssl_ca: get_str("ssl_ca"),
             ssl_cert: get_str("ssl_cert"),
             ssl_key: get_str("ssl_key"),
-        }
+        })
     }
 }
 

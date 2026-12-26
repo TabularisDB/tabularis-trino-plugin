@@ -14,7 +14,7 @@ use crate::models::{inner_params, ConnectionParams};
 /// RPC request. This keeps response-header session properties available to
 /// metadata and query calls made in the same host session.
 pub fn connect_client(request_params: &Value) -> Result<Client, PluginError> {
-    let mut client = Client::connect(ConnectionParams::from_value(inner_params(request_params)))?;
+    let mut client = Client::connect(ConnectionParams::from_value(inner_params(request_params))?)?;
     let session_id = request_params
         .get("session_id")
         .or_else(|| inner_params(request_params).get("session_id"))
