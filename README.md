@@ -118,8 +118,8 @@ The connection screenshot uses a local test account; the password is masked.
 | Host | Trino coordinator hostname or URL. Use an `https://` URL for HTTPS. A path in the URL, such as `https://gateway.example.com/trino`, is kept as the prefix of the coordinator endpoints, with or without a trailing slash. Append [connection options](#connection-options) as a query string. |
 | Port | Coordinator port. A port written in the Host URL takes precedence; otherwise the plugin uses this field. For a bare hostname the default is `8080`; a URL with neither port specified uses its scheme default (`80` or `443`). Set `5432` for the local fixture, or the configured HTTPS port (often `443` or `8443`) for a TLS deployment. |
 | Database name | Default Trino catalog. Enable multiple database browsing to browse additional catalogs. |
-| Username | Trino user; defaults to `tabularis` when blank. With token or external authentication, leave it blank to use the user from the token. |
-| Password | Optional; password authentication requires HTTPS and a nonblank Username. If the Username is blank, it defaults to `tabularis`, so set it to your actual Trino user before entering a password. Leave it blank for a Trino server without authentication, such as a local Docker cluster; Trino rejects passwords over plain HTTP. With `authentication=token`, holds the access token. |
+| Username | Trino user. For unauthenticated connections, a blank Username defaults to `tabularis`. With token or external authentication, leave it blank to use the user from the token. |
+| Password | Basic authentication requires HTTPS, an explicit nonblank Username, and a nonblank Password. Leave Password blank for a Trino server without authentication, such as a local Docker cluster; Trino rejects passwords over plain HTTP. With `authentication=token`, holds the access token. |
 | SSL mode | Disabled, Preferred, Required, Verify CA, or Verify Identity. |
 | CA certificate | Optional PEM content or a path to a PEM file. |
 | Client certificate/key | Optional PEM content or file paths. Provide both when mutual TLS is required. |
