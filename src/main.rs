@@ -1,8 +1,7 @@
 //! Entry point: read JSON-RPC lines from stdin, dispatch, write responses.
 //
-// Scaffolded utilities (`ConnectionParams`, `quote_identifier`, `paginate`,
-// etc.) are unused until you wire them into your handlers. Remove the
-// crate-level `allow(dead_code)` once you start using them — the compiler
+// Some scaffolded utilities are still unused. Keep the crate-level
+// `allow(dead_code)` until they are wired in or removed; the compiler
 // will then correctly flag code you forgot to reach.
 #![allow(dead_code)]
 
