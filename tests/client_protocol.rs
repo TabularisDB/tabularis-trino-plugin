@@ -22,7 +22,7 @@ mod handlers {
 
     pub fn connect_client(request_params: &Value) -> Result<Client, PluginError> {
         let mut client =
-            Client::connect(ConnectionParams::from_value(inner_params(request_params)))?;
+            Client::connect(ConnectionParams::from_value(inner_params(request_params))?)?;
         if let Some(session_id) = request_params
             .get("session_id")
             .or_else(|| inner_params(request_params).get("session_id"))
@@ -534,7 +534,7 @@ fn an_uncancelled_result_fetch_timeout_remains_a_fetch_error() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let mut client = Client::connect_with_request_timeout(
-        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})),
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
         std::time::Duration::from_secs(1),
     )
     .unwrap();
@@ -692,6 +692,122 @@ fn requires_client_certificate_and_key_together() {
         Err(error) => error,
     };
     assert!(error.message.contains("requires its private key"));
+}
+
+#[test]
+fn invalid_ports_are_rejected_before_connecting() {
+    // Observe all destinations without binding their ports. Set the proxy only
+    // in the child process so other integration tests cannot pick it up.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let proxy = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let request = read_request(&mut stream);
+            if request.is_empty() {
+                break; // Shutdown connection from the test, after the plugin exits.
+            }
+            requests.push(request);
+            write_response(
+                &mut stream,
+                &MockResponse::json("POST", "/v1/statement", json!({"data": [[1]]})),
+            );
+        }
+        requests
+    });
+
+    let mut plugin = Command::new(env!("CARGO_BIN_EXE_trino-plugin"))
+        .env_remove("HTTP_PROXY")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .env("http_proxy", format!("http://{address}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start plugin process");
+    let mut stdin = plugin.stdin.take().unwrap();
+    let stdout = plugin.stdout.take().unwrap();
+    let (response_tx, response_rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let response = serde_json::from_str::<Value>(&line.unwrap()).unwrap();
+            if response_tx.send(response).is_err() {
+                break;
+            }
+        }
+    });
+    let mut test_connection = |host, port| {
+        let request = json!({
+            "jsonrpc": "2.0", "id": 9, "method": "test_connection",
+            "params": {"params": {"host": host, "port": port}}
+        });
+        writeln!(stdin, "{request}").unwrap();
+        response_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("plugin should answer test_connection")
+    };
+
+    for host in [
+        "trino.invalid",
+        "http://trino.invalid",
+        "http://trino.invalid:5432",
+    ] {
+        for port in [
+            json!(-1),
+            json!(65536),
+            json!("5432"),
+            json!(1.5),
+            json!(true),
+            json!([]),
+        ] {
+            let response = test_connection(host, port);
+            assert_eq!(response["error"]["code"], -32602, "{host}: {response}");
+            assert!(response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("port"));
+        }
+        // Null should use the default or embedded port and reach the proxy.
+        let response = test_connection(host, Value::Null);
+        assert_eq!(
+            response["result"],
+            json!({"success": true}),
+            "{host}: {response}"
+        );
+    }
+
+    drop(stdin);
+    assert!(plugin.wait().unwrap().success());
+    reader.join().unwrap();
+    drop(TcpStream::connect(address).unwrap());
+    let requests = proxy.join().unwrap();
+    let request_lines: Vec<_> = requests
+        .iter()
+        .map(|request| request.lines().next().unwrap())
+        .collect();
+    assert_eq!(
+        request_lines,
+        [
+            "POST http://trino.invalid:8080/v1/statement HTTP/1.1",
+            "POST http://trino.invalid/v1/statement HTTP/1.1",
+            "POST http://trino.invalid:5432/v1/statement HTTP/1.1",
+        ],
+        "only the three null-port controls should reach the proxy"
+    );
+    assert!(requests.iter().all(|request| request.ends_with("SELECT 1")));
+}
+
+#[test]
+fn connection_port_parsing_preserves_defaults_and_boundaries() {
+    for (input, expected) in [
+        (json!({}), None),
+        (json!({"port": null}), None),
+        (json!({"port": 0}), Some(0)),
+        (json!({"port": 65535}), Some(65535)),
+    ] {
+        assert_eq!(ConnectionParams::from_value(&input).unwrap().port, expected);
+    }
 }
 
 #[test]
@@ -1662,9 +1778,9 @@ fn failed_cancellation_does_not_mask_a_result_fetch_error() {
     });
 
     let cancellation = QueryCancellation::default();
-    let mut client = Client::connect(ConnectionParams::from_value(
-        &json!({"host": format!("http://{address}")}),
-    ))
+    let mut client = Client::connect(
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
+    )
     .unwrap();
     client.set_cancellation(cancellation.clone());
     let worker = thread::spawn(move || client.run_query("SELECT 1"));
@@ -1893,9 +2009,9 @@ fn cancel_during_failed_submission(response: MockResponse) -> error::PluginError
     });
 
     let cancellation = QueryCancellation::default();
-    let mut client = Client::connect(ConnectionParams::from_value(
-        &json!({"host": format!("http://{address}")}),
-    ))
+    let mut client = Client::connect(
+        ConnectionParams::from_value(&json!({"host": format!("http://{address}")})).unwrap(),
+    )
     .unwrap();
     client.set_cancellation(cancellation.clone());
     let worker = thread::spawn(move || client.run_query("INSERT INTO audit_retry VALUES (17)"));

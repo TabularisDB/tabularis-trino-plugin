@@ -46,7 +46,10 @@ pub fn get_databases(id: Value, request_params: &Value) -> Value {
 }
 
 pub fn get_schemas(id: Value, request_params: &Value) -> Value {
-    let params = ConnectionParams::from_value(inner_params(request_params));
+    let params = match ConnectionParams::from_value(inner_params(request_params)) {
+        Ok(params) => params,
+        Err(error) => return error_response(id, error.code, &error.message),
+    };
     if params
         .database
         .as_deref()
