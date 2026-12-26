@@ -211,6 +211,8 @@ Catalog and schema context comes from each connection/request. Catalogs map to
 Tabularis databases, and Trino metadata visibility follows the connected
 Trino user's permissions.
 
+The stdio transport accepts one JSON-RPC request object per line. Send each request as a single line of JSON, not as a JSON array or a pretty printed multi line object.
+
 ## Supported Operations
 
 | Operation | Support |
