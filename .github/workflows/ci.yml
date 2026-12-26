@@ -4,11 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "37 5 * * 2"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
@@ -29,9 +34,13 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # HEAD is the proposed merge on pull requests and the pushed tip on pushes.
-          # If the comparison is unavailable or empty, leave the full checks enabled.
-          [[ -n "$BASE_SHA" ]] || exit 0
+          # Only classify a nonempty diff against the expected base.
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 0
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$(git rev-parse --verify HEAD^1)" == "$BASE_SHA" ]] || exit 0
+          else
+            git merge-base --is-ancestor "$BASE_SHA" HEAD || exit 0
+          fi
           paths=$(mktemp)
           trap 'rm -f "$paths"' EXIT
           if ! git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- > "$paths"; then
@@ -50,15 +59,13 @@ jobs:
   rust-checks:
     name: Rust checks (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ${{ matrix.os }}
-    # macOS hosted runners can take longer to provision or enter the queue.
-    # Keep the job alive long enough to avoid timing out before Rust checks start.
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -83,10 +90,30 @@ jobs:
           test -s fixture/https/certs/ca.crt
           test -s fixture/https/certs/https-server.pem
 
+  rust-checks-macos:
+    name: Rust checks (macos-latest)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      # The repository toolchain file requests rustfmt and clippy; this lane only tests.
+      - run: rustup override set stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Preserve the previous macOS matrix lane's OS/arch-scoped cache key.
+          shared-key: rust-checks
+      - run: cargo test --locked --all-targets
+
   trino-e2e:
     name: Live Trino E2E
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.docs_only != 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
