@@ -318,7 +318,7 @@ HTTPS/Basic authentication. Stop the fixture when finished:
 docker compose -f fixture/docker-compose.yml down
 ```
 
-To test OAuth2 external authentication, first generate the local TLS files for
+Certificate generation requires an `openssl` executable that supports `x509 -copy_extensions copy`. The bundled macOS LibreSSL may not support that option, so install a compatible OpenSSL and put it first on your `PATH` before running the script. For the Basic authentication fixture, you also need `htpasswd`.  To test OAuth2 external authentication, first generate the local TLS files for
 Trino. The OAuth2 fixture uses `fixture/https/certs/https-server.pem` from the
 HTTPS fixture. If you already generated those files, skip the first command.
 Then start Trino and Keycloak (Keycloak user `alice`, password `alice`):
