@@ -3,9 +3,9 @@
 ## Verification record
 
 **Status: Passed, user-reported on 2026-10-14.** The user confirmed completing
-all manual steps below, including query cancellation and the optional direct
+the manual steps in the revision tested on that date, including query cancellation and the optional direct
 JSON-RPC offset check. Tabularis version, OS, and Trino image tag were not
-provided, so this record does not claim coverage for other environments.
+provided, so this record does not claim coverage for other environments or for steps added after that date.
 
 Use this checklist to verify the external Trino plugin in the Tabularis app
 against the repository's local Docker fixture. The fixture exposes Trino's
