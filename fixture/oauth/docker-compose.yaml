@@ -5,7 +5,7 @@
 # reach Keycloak at the same issuer URL: http://localhost:8180/realms/trino.
 #
 #   Keycloak: http://localhost:8180  (admin/admin; Trino user alice/alice)
-#   Trino:    https://localhost:8443 (self-signed; CA in ../https/certs/ca.crt)
+#   Trino:    https://localhost:8443 (signed by local CA in ../https/certs/ca.crt)
 services:
   keycloak:
     image: quay.io/keycloak/keycloak:26.0
