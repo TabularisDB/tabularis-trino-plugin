@@ -253,6 +253,27 @@ cargo build --release
 The binary is written to `target/release/trino-plugin` (`trino-plugin.exe` on
 Windows).
 
+### Release dependency caches (maintainers)
+
+Release builds for Apple Silicon macOS and Windows x64 restore exact-match
+Rust dependency outputs when available. They always rebuild the plugin from
+the tagged checkout, and a missing cache falls back to a cold build. The other
+three targets, native macOS tests, and archive validation are unchanged.
+
+To warm the caches, run **Seed release dependency caches** manually on the
+repository's default branch, preferably when its dependency and build
+configuration matches an upcoming release. An existing exact cache skips the
+seed build. The workflow does not run on PRs, pushes, or tags, does not publish,
+and removes this package's build outputs before saving.
+
+The key includes the target, runner OS and architecture, Rust/Cargo versions,
+Cargo lockfile, build configuration files, and relevant compiler flags.
+Source-only changes reuse the key; dependency, toolchain, or configuration
+changes can require reseeding. If an entry expires, is evicted, or must be
+replaced after an incompatible runner change, let the next release build cold
+or delete the affected `release-deps-v1-` cache and reseed on the default branch.
+There are no fallback keys or cache writes from release tags.
+
 ## Development and Testing
 
 Run the Rust checks:

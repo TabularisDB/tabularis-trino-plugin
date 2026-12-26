@@ -1,0 +1,72 @@
+name: Release dependency cache
+description: Restore exact release dependency outputs without reusing workspace binaries
+
+inputs:
+  target:
+    description: Rust release target triple
+    required: true
+
+outputs:
+  key:
+    description: Exact release dependency cache key
+    value: ${{ steps.key.outputs.key }}
+  paths:
+    description: Release output directories used for restoration and seeding
+    value: ${{ steps.key.outputs.paths }}
+  cache-hit:
+    description: Whether the exact key was restored successfully
+    value: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit == 'true' && 'true' || 'false' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Identify release toolchain and build inputs
+      id: key
+      shell: bash
+      env:
+        RELEASE_TARGET: ${{ inputs.target }}
+      run: |
+        case "$RELEASE_TARGET" in
+          aarch64-apple-darwin|x86_64-pc-windows-msvc) ;;
+          *) echo "Unsupported release cache target: $RELEASE_TARGET" >&2; exit 1 ;;
+        esac
+        files=(Cargo.lock Cargo.toml rust-toolchain.toml)
+        for file in .cargo/config .cargo/config.toml build.rs; do
+          if [[ -f "$file" ]]; then files+=("$file"); fi
+        done
+        file_hashes=$(git hash-object --no-filters -- "${files[@]}")
+        rust_version=$(rustc -vV)
+        cargo_version=$(cargo -V)
+        build_env=$(env | LC_ALL=C sort | awk -F= '$1 ~ /^(RUSTFLAGS|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CARGO_ENCODED_RUSTFLAGS|CARGO_(BUILD|PROFILE|TARGET)_.+|CC(_.+)?|CXX(_.+)?|AR(_.+)?|CFLAGS(_.+)?|CXXFLAGS(_.+)?|SDKROOT|MACOSX_DEPLOYMENT_TARGET)$/')
+        fingerprint=$(printf '%s\n' "$rust_version" "$cargo_version" "$build_env" "${files[@]}" "$file_hashes" | git hash-object --stdin)
+        {
+          printf 'key=release-deps-v1-%s-%s-%s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" "$RELEASE_TARGET" "$fingerprint"
+          printf 'paths<<RELEASE_CACHE_PATHS\ntarget/release\ntarget/%s/release\nRELEASE_CACHE_PATHS\n' "$RELEASE_TARGET"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Restore exact release dependency cache
+      id: restore
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        key: ${{ steps.key.outputs.key }}
+        path: ${{ steps.key.outputs.paths }}
+
+    - name: Prepare release outputs for a fresh workspace build
+      shell: bash
+      env:
+        RELEASE_TARGET: ${{ inputs.target }}
+        EXACT_HIT: ${{ steps.restore.outcome == 'success' && steps.restore.outputs.cache-hit == 'true' && 'true' || 'false' }}
+      run: |
+        if [[ "$EXACT_HIT" == true ]]; then
+          cargo clean -p trino-plugin --release --target "$RELEASE_TARGET"
+        else
+          # Discard any partially restored output after a cache service error.
+          rm -rf -- target/release "target/$RELEASE_TARGET/release"
+        fi
+        for dir in target/release "target/$RELEASE_TARGET/release"; do
+          for binary in trino-plugin test_plugin; do
+            test ! -e "$dir/$binary"
+            test ! -e "$dir/$binary.exe"
+          done
+        done
