@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "trino-plugin"
-version = "0.1.23"
+version = "0.1.24"
 dependencies = [
  "httpdate",
  "reqwest",
