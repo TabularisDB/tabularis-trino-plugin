@@ -34,8 +34,8 @@ In a terminal at the plugin repository root:
 
 ```sh
 docker compose -f fixture/docker-compose.yml up -d
-docker exec trino-fixture trino --execute "SELECT 1"
-./fixture/seed.sh
+for i in $(seq 1 30); do if docker exec trino-fixture trino --execute "SELECT 1"; then break; fi; if [ "$i" = 30 ]; then echo "Trino did not become ready in time" >&2; exit 1; fi; sleep 2; done
+echo "Warning: seeding drops and recreates fixture tables and a view. Only run this against a disposable fixture."; ./fixture/seed.sh
 ```
 
 The `SELECT 1` command should print `1`. Seeding should complete without a
