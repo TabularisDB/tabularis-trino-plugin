@@ -1,0 +1,38 @@
+name: Temporary release cache benchmark queue recovery
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: ${{ matrix.scenario }} / darwin-arm64 / ${{ matrix.sample }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - scenario: warm
+            sample: 3
+            sha: 1e2af54a329c34e2c236df3fd06ce00745cb7065
+          - scenario: source
+            sample: 2
+            sha: b50ee2c9e2075b7b1ab05f2c9eb4afc9381d4507
+          - scenario: source
+            sample: 3
+            sha: b50ee2c9e2075b7b1ab05f2c9eb4afc9381d4507
+          - scenario: dependency
+            sample: 2
+            sha: d43d5701b53cf89f7aaf2be6b153fa2de5c5f25a
+    uses: ./.github/workflows/release-cache-benchmark-leg.yml
+    with:
+      scenario: ${{ matrix.scenario }}
+      sample: ${{ matrix.sample }}
+      platform: darwin-arm64
+      runner: macos-15
+      target: aarch64-apple-darwin
+      base_sha: 1e2af54a329c34e2c236df3fd06ce00745cb7065
+      source_sha: ${{ matrix.sha }}
+      cache_namespace: '51897060084-1'

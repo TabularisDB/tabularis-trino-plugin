@@ -24,6 +24,10 @@ on:
       source_sha:
         required: true
         type: string
+      cache_namespace:
+        description: Existing benchmark run ID and attempt for a queue recovery run
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -90,7 +94,7 @@ jobs:
           path: |
             source/target/release
             source/target/${{ inputs.target }}/release
-          key: release-bench-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.sample }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('source/Cargo.lock', 'source/Cargo.toml', 'source/rust-toolchain.toml', 'source/.cargo/config', 'source/.cargo/config.toml') }}
+          key: release-bench-${{ inputs.cache_namespace || format('{0}-{1}', github.run_id, github.run_attempt) }}-${{ inputs.sample }}-${{ runner.os }}-${{ runner.arch }}-${{ inputs.target }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('source/Cargo.lock', 'source/Cargo.toml', 'source/rust-toolchain.toml', 'source/.cargo/config', 'source/.cargo/config.toml') }}
 
       - name: Verify cache result and absence of final binary
         shell: bash
