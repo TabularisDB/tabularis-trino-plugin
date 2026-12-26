@@ -231,7 +231,7 @@ The stdio transport accepts one JSON-RPC request object per line. Send each requ
 | Terminate server session | Supported (`terminate_server_session`); terminates an active Trino query by query ID through `system.runtime.kill_query`, subject to permission to kill that query |
 | Presto | Not evaluated |
 
-Server session operations target active Trino queries, not editor sessions, and the host must expose the server sessions capability. Indexes, foreign keys, and routines are not exposed by this release. Unsupported
+Server session operations target active Trino queries, not editor sessions, and the host must expose the server sessions capability. Indexes, foreign keys, and routines are not exposed by this release: `get_indexes`, `get_foreign_keys`, `get_routines`, and `get_routine_parameters` return successful empty arrays, and `get_routine_definition` returns a successful empty string. These empty results do not mean the metadata is supported. Unsupported
 methods return the plugin protocol's not-implemented response.
 
 ## Building from Source
