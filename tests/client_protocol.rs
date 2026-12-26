@@ -696,13 +696,62 @@ fn requires_client_certificate_and_key_together() {
 
 #[test]
 fn invalid_ports_are_rejected_before_connecting() {
+    // Observe all destinations without binding their ports. Set the proxy only
+    // in the child process so other integration tests cannot pick it up.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
+    let proxy = thread::spawn(move || {
+        let mut requests = Vec::new();
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let request = read_request(&mut stream);
+            if request.is_empty() {
+                break; // Shutdown connection from the test, after the plugin exits.
+            }
+            requests.push(request);
+            write_response(
+                &mut stream,
+                &MockResponse::json("POST", "/v1/statement", json!({"data": [[1]]})),
+            );
+        }
+        requests
+    });
+
+    let mut plugin = Command::new(env!("CARGO_BIN_EXE_trino-plugin"))
+        .env_remove("HTTP_PROXY")
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .env("http_proxy", format!("http://{address}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start plugin process");
+    let mut stdin = plugin.stdin.take().unwrap();
+    let stdout = plugin.stdout.take().unwrap();
+    let (response_tx, response_rx) = mpsc::channel();
+    let reader = thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let response = serde_json::from_str::<Value>(&line.unwrap()).unwrap();
+            if response_tx.send(response).is_err() {
+                break;
+            }
+        }
+    });
+    let mut test_connection = |host, port| {
+        let request = json!({
+            "jsonrpc": "2.0", "id": 9, "method": "test_connection",
+            "params": {"params": {"host": host, "port": port}}
+        });
+        writeln!(stdin, "{request}").unwrap();
+        response_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("plugin should answer test_connection")
+    };
+
     for host in [
-        "127.0.0.1".to_string(),
-        "http://127.0.0.1".to_string(),
-        format!("http://{address}"),
+        "trino.invalid",
+        "http://trino.invalid",
+        "http://trino.invalid:5432",
     ] {
         for port in [
             json!(-1),
@@ -712,24 +761,41 @@ fn invalid_ports_are_rejected_before_connecting() {
             json!(true),
             json!([]),
         ] {
-            let response = query_handler::test_connection(
-                json!(9),
-                &json!({"params": {"host": host, "port": port}}),
-            );
-            assert_eq!(response["error"]["code"], -32602, "{response}");
-            assert!(
-                response["error"]["message"]
-                    .as_str()
-                    .unwrap()
-                    .contains("port"),
-                "{response}"
-            );
+            let response = test_connection(host, port);
+            assert_eq!(response["error"]["code"], -32602, "{host}: {response}");
+            assert!(response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("port"));
         }
+        // Null should use the default or embedded port and reach the proxy.
+        let response = test_connection(host, Value::Null);
+        assert_eq!(
+            response["result"],
+            json!({"success": true}),
+            "{host}: {response}"
+        );
     }
+
+    drop(stdin);
+    assert!(plugin.wait().unwrap().success());
+    reader.join().unwrap();
+    drop(TcpStream::connect(address).unwrap());
+    let requests = proxy.join().unwrap();
+    let request_lines: Vec<_> = requests
+        .iter()
+        .map(|request| request.lines().next().unwrap())
+        .collect();
     assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock
+        request_lines,
+        [
+            "POST http://trino.invalid:8080/v1/statement HTTP/1.1",
+            "POST http://trino.invalid/v1/statement HTTP/1.1",
+            "POST http://trino.invalid:5432/v1/statement HTTP/1.1",
+        ],
+        "only the three null-port controls should reach the proxy"
     );
+    assert!(requests.iter().all(|request| request.ends_with("SELECT 1")));
 }
 
 #[test]
