@@ -41,7 +41,7 @@ Deferred until their methods are implemented and tested:
 Authentication and TLS behavior were manually checked in Tabularis for v0.1.3:
 HTTPS Basic authentication succeeds, invalid credentials produce an error, and
 password authentication over plain HTTP is rejected. See
-[`MANUAL_TEST_PLAN.md`](MANUAL_TEST_PLAN.md). The user reported completing all
+[`MANUAL_TEST_PLAN.md`](MANUAL_TEST_PLAN.md). The user reported completing the v0.1.3
 documented manual checks on 2026-10-14; Tabularis version and OS were not
 recorded.
 
@@ -53,7 +53,7 @@ recorded.
 | 2 | Trino REST client, paging, errors, and cancellation | Implemented with protocol tests. |
 | 3 | Connection check and metadata discovery | Implemented with protocol tests. |
 | 4 | Query paging and exact typed-value conversion | Implemented with conversion tests. |
-| 5 | Protocol tests, seeded multi-catalog fixture, manual test plan | Implemented; all documented manual checks reported passed on 2026-10-14, including HTTPS Basic authentication and plain HTTP password rejection. |
+| 5 | Protocol tests, seeded multi-catalog fixture, manual test plan | Implemented; the v0.1.3 documented manual checks reported passed on 2026-10-14, including HTTPS Basic authentication and plain HTTP password rejection. |
 | 6 | Setup/release docs and Rust quality gates | Setup and release instructions are documented. Verify GitHub release assets and registry publication on their respective external pages; their status is not tracked in this repository. |
 
 ## Original implementation order
@@ -83,7 +83,7 @@ Manually verify connection success/failure, permission-limited discovery,
 editor and notebook queries, multi-page ordering (including an empty first
 page), federated queries, cancellation, and representative scalar and nested
 values using the local fixture and a documented Trino deployment. The user
-reported completing all steps in `MANUAL_TEST_PLAN.md` on 2026-10-14; deployment
+reported completing the v0.1.3 steps in `MANUAL_TEST_PLAN.md` on 2026-10-14; deployment
 version and OS details were not recorded.
 
 ## Contributor coordination
