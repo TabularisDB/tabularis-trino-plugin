@@ -54,6 +54,10 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
+      - name: Run native macOS tests
+        if: matrix.platform-label == 'darwin-arm64'
+        run: cargo test --locked --all-targets
+
       - name: Check for UI extension
         id: ui
         shell: bash
