@@ -19,28 +19,23 @@ jobs:
           - platform-label: linux-x64
             runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            archive: zip
             binary-suffix: ""
           - platform-label: linux-arm64
             runner: ubuntu-latest
             target: aarch64-unknown-linux-gnu
-            archive: zip
             binary-suffix: ""
             cross: true
           - platform-label: darwin-x64
             runner: macos-latest
             target: x86_64-apple-darwin
-            archive: zip
             binary-suffix: ""
           - platform-label: darwin-arm64
             runner: macos-15
             target: aarch64-apple-darwin
-            archive: zip
             binary-suffix: ""
           - platform-label: win-x64
             runner: windows-latest
             target: x86_64-pc-windows-msvc
-            archive: zip
             binary-suffix: ".exe"
 
     steps:
@@ -57,30 +52,6 @@ jobs:
       - name: Run native macOS tests
         if: matrix.platform-label == 'darwin-arm64'
         run: cargo test --locked --all-targets
-
-      - name: Check for UI extension
-        id: ui
-        shell: bash
-        run: |
-          if [ -f ui/package.json ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Setup Node
-        if: steps.ui.outputs.present == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "20"
-
-      - name: Build UI
-        if: steps.ui.outputs.present == 'true'
-        shell: bash
-        working-directory: ui
-        run: |
-          npm install --no-audit --no-fund
-          npm run build
 
       - name: Install cross (linux-arm64 only)
         if: matrix.cross
@@ -104,10 +75,6 @@ jobs:
           if [ -d assets ]; then
             cp -r assets "$STAGE/"
           fi
-          if [ -f ui/dist/index.js ]; then
-            mkdir -p "$STAGE/ui/dist"
-            cp ui/dist/index.js "$STAGE/ui/dist/"
-          fi
           (cd "$STAGE" && zip -r ../trino-plugin-${{ matrix.platform-label }}.zip .)
 
       - name: Package (windows)
@@ -121,10 +88,6 @@ jobs:
           if (Test-Path "assets") {
             Copy-Item -Recurse "assets" "$stage\assets"
           }
-          if (Test-Path "ui\dist\index.js") {
-            New-Item -ItemType Directory -Force -Path "$stage\ui\dist" | Out-Null
-            Copy-Item "ui\dist\index.js" "$stage\ui\dist"
-          }
           Compress-Archive -Path "$stage\*" -DestinationPath "trino-plugin-${{ matrix.platform-label }}.zip"
 
       - name: Stash artifact
@@ -132,6 +95,7 @@ jobs:
         with:
           name: trino-plugin-${{ matrix.platform-label }}
           path: trino-plugin-${{ matrix.platform-label }}.zip
+          if-no-files-found: error
           retention-days: 1
 
   release:
@@ -152,9 +116,13 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Verify release archives
+        run: python3 scripts/verify-release-archives.py . artifacts
+
       - name: Publish release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
+          fail_on_unmatched_files: true
           # .tabularium ships as a standalone asset: the registry resolves the
           # manifest from release assets, not the git ref.
           files: |
