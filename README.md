@@ -32,6 +32,8 @@ across catalogs.
 
 > **Requires Tabularis v0.26.0 or later** for query cancellation support.
 
+**[Start here: Contributing](#start-here-contributing)** — Find a first issue and run the local checks.
+
 ## Table of Contents
 
 - [Features](#features)
@@ -44,6 +46,7 @@ across catalogs.
 - [Supported Operations](#supported-operations)
 - [Building from Source](#building-from-source)
 - [Development and Testing](#development-and-testing)
+- [Start Here: Contributing](#start-here-contributing)
 - [License](#license)
 
 ## Features
@@ -332,6 +335,25 @@ Connect with Host
 `https://localhost:8443?externalAuthentication=true&SSLVerification=NONE` and a
 blank username and password; the plugin opens the Keycloak login page in your
 browser. Stop it with `docker compose -f fixture/oauth/docker-compose.yaml down`.
+
+## Start Here: Contributing
+
+New to the plugin? Try one of these starter issues:
+
+| Issue | Where to start | What done looks like |
+| --- | --- | --- |
+| [#148: Metadata stubs](https://github.com/TabularisDB/tabularis-trino-plugin/issues/148) | [Supported Operations](#supported-operations) | Explain which recognized methods return empty results and distinguish them from unimplemented methods. |
+| [#147: Fixture runner docs](https://github.com/TabularisDB/tabularis-trino-plugin/issues/147) | [Development and Testing](#development-and-testing), [`e2e-fixture-test.sh`](./scripts/e2e-fixture-test.sh) | Document the unused port, binary path, and runner overrides. |
+| [#168: Metadata filter validation](https://github.com/TabularisDB/tabularis-trino-plugin/issues/168) | [`metadata.rs`](./src/handlers/metadata.rs), [`client_protocol.rs`](./tests/client_protocol.rs) | Reject malformed table filters before contacting Trino and test that valid filters still work. |
+
+The docs tasks don't need Rust or a database. For #168, start with a Rust
+regression test against the mock coordinator; no live Trino server is needed.
+If a featured issue is closed, see the [open good first issues][good-first-issues].
+
+Read the [contributor quickstart](./CONTRIBUTING.md) for setup and tests.
+Draft PRs and setup questions are welcome.
+
+[good-first-issues]: https://github.com/TabularisDB/tabularis-trino-plugin/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22
 
 ## License
 
