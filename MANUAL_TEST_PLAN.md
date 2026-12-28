@@ -240,7 +240,7 @@ verification record.
    docker compose -f fixture/docker-compose.yml down
    ```
 
-2. Make sure `openssl` supports `x509 -copy_extensions copy` and `htpasswd` is available. On macOS, the bundled LibreSSL may not support that `openssl` option, so install a compatible OpenSSL and put it first on your `PATH`. Then generate a local CA and a separate `localhost` server certificate:
+2. Make sure `openssl` supports `x509 -copy_extensions copy` and a bcrypt-capable `htpasswd` is available for the Basic authentication fixture. On macOS, the bundled LibreSSL may not support that `openssl` option, so install a compatible OpenSSL and select it before generating certificates. For example, after `brew install openssl@3`, run `PATH="$(brew --prefix openssl@3)/bin:$PATH" ./fixture/https/generate-certs.sh`. Then generate a local CA and a separate `localhost` server certificate:
 
    ```sh
    ./fixture/https/generate-certs.sh
