@@ -33,9 +33,25 @@ then restart the app and check its plugin load logs.
 In a terminal at the plugin repository root:
 
 ```sh
-docker compose -f fixture/docker-compose.yml up -d
-for i in $(seq 1 30); do if docker exec trino-fixture trino --execute "SELECT 1"; then break; fi; if [ "$i" = 30 ]; then echo "Trino did not become ready in time" >&2; exit 1; fi; sleep 2; done
-echo "Warning: seeding drops and recreates fixture tables and a view. Only run this against a disposable fixture."; ./fixture/seed.sh
+(
+  if ! docker compose -f fixture/docker-compose.yml up -d; then
+    echo "Could not start the Docker fixture." >&2
+    exit 1
+  fi
+
+  attempt=1
+  until docker exec trino-fixture trino --execute "SELECT 1"; do
+    if [ "$attempt" -ge 30 ]; then
+      echo "Trino did not become ready in time." >&2
+      exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep 2
+  done
+
+  echo "Warning: seeding drops and recreates fixture tables and a view. Only run this against a disposable fixture."
+  ./fixture/seed.sh
+)
 ```
 
 The `SELECT 1` command should print `1`. Seeding should complete without a
