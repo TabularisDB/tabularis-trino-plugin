@@ -318,13 +318,29 @@ HTTPS/Basic authentication. Stop the fixture when finished:
 docker compose -f fixture/docker-compose.yml down
 ```
 
-Certificate generation requires an `openssl` executable that supports `x509 -copy_extensions copy`. The bundled macOS LibreSSL may not support that option, so install a compatible OpenSSL and select it before generating certificates. For example, after `brew install openssl@3`, run `PATH="$(brew --prefix openssl@3)/bin:$PATH" ./fixture/https/generate-certs.sh`. For the Basic authentication fixture, you also need a bcrypt-capable `htpasswd`.  To test OAuth2 external authentication, first generate the local TLS files for
-Trino. The OAuth2 fixture uses `fixture/https/certs/https-server.pem` from the
-HTTPS fixture. If you already generated those files, skip the first command.
-Then start Trino and Keycloak (Keycloak user `alice`, password `alice`):
+To test OAuth2 external authentication, generate the local TLS files for Trino
+unless you already generated them for the HTTPS fixture. The OAuth2 fixture
+reuses `fixture/https/certs/https-server.pem`. Certificate generation requires
+an `openssl` executable that supports `x509 -copy_extensions copy`:
 
-```bash
+```sh
 ./fixture/https/generate-certs.sh
+```
+
+If the LibreSSL bundled with macOS does not support that option, install
+Homebrew OpenSSL and use the following **instead** of the command above:
+
+```sh
+brew install openssl@3
+PATH="$(brew --prefix openssl@3)/bin:$PATH" ./fixture/https/generate-certs.sh
+```
+
+The Basic authentication fixture also requires a bcrypt-capable `htpasswd`;
+OAuth2 does not need it.
+
+Start Trino and Keycloak (Keycloak user `alice`, password `alice`):
+
+```sh
 docker compose -f fixture/oauth/docker-compose.yaml up -d
 ```
 

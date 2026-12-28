@@ -240,14 +240,24 @@ verification record.
    docker compose -f fixture/docker-compose.yml down
    ```
 
-2. Make sure `openssl` supports `x509 -copy_extensions copy` and a bcrypt-capable `htpasswd` is available for the Basic authentication fixture. On macOS, the bundled LibreSSL may not support that `openssl` option, so install a compatible OpenSSL and select it before generating certificates. For example, after `brew install openssl@3`, run `PATH="$(brew --prefix openssl@3)/bin:$PATH" ./fixture/https/generate-certs.sh`. Then generate a local CA and a separate `localhost` server certificate:
+2. Generate a local CA and a separate `localhost` server certificate with an
+   `openssl` executable that supports `x509 -copy_extensions copy`:
 
    ```sh
    ./fixture/https/generate-certs.sh
    ```
 
-3. Create a test password with a bcrypt cost accepted by Trino. `htpasswd`'s
-   default cost is too low, so specify cost 10:
+   If the LibreSSL bundled with macOS does not support that option, install
+   Homebrew OpenSSL and use the following **instead** of the command above:
+
+   ```sh
+   brew install openssl@3
+   PATH="$(brew --prefix openssl@3)/bin:$PATH" ./fixture/https/generate-certs.sh
+   ```
+
+3. Use a bcrypt-capable `htpasswd` to create a test password for the Basic
+   authentication fixture. Its default cost is too low for Trino, so specify
+   cost 10:
 
    ```sh
    htpasswd -B -C 10 -c fixture/https/password.db tester
