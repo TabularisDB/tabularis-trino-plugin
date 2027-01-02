@@ -832,10 +832,94 @@ fn cancels_query_if_fetching_a_result_page_fails() {
         MockResponse::raw("DELETE", "/v1/statement/q/1", 204, "No Content", ""),
     ]);
     let mut client = server.client();
-    assert!(client.run_query("SELECT 1").is_err());
+    let error = client.run_query("SELECT 1").unwrap_err();
+    assert_eq!(error.code, -32603);
+    assert_eq!(
+        error.message,
+        "Trino returned HTTP 500 Internal Server Error: failed"
+    );
 
     let requests = server.finish();
     assert!(requests[2].starts_with("DELETE /v1/statement/q/1 "));
+}
+
+#[test]
+fn failed_fetch_returns_original_error_when_cleanup_delete_stalls() {
+    assert_failed_fetch_cleanup_deadline(false);
+}
+
+#[test]
+fn failed_fetch_returns_original_error_when_cleanup_retry_stalls() {
+    assert_failed_fetch_cleanup_deadline(true);
+}
+
+fn assert_failed_fetch_cleanup_deadline(retry: bool) {
+    use std::time::{Duration, Instant};
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let address = listener.local_addr().expect("server address").to_string();
+    let (delete_started_tx, delete_started_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut submit, _) = listener.accept().expect("accept statement");
+        assert!(read_request(&mut submit).starts_with("POST /v1/statement "));
+        write_response(
+            &mut submit,
+            &MockResponse::json("POST", "/v1/statement", json!({"nextUri": "/page"})),
+        );
+        let (mut page, _) = listener.accept().expect("accept result page");
+        assert!(read_request(&mut page).starts_with("GET /page "));
+        write_response(
+            &mut page,
+            &MockResponse::raw("GET", "/page", 500, "Internal Server Error", "fetch failed"),
+        );
+
+        let (mut cleanup, _) = listener.accept().expect("accept cleanup");
+        assert!(read_request(&mut cleanup).starts_with("DELETE /page "));
+        let started = Instant::now();
+        if retry {
+            write_response(
+                &mut cleanup,
+                &MockResponse::raw("DELETE", "/page", 503, "Service Unavailable", "")
+                    .with_header("Retry-After", "1"),
+            );
+            (cleanup, _) = listener.accept().expect("accept cleanup retry");
+            assert!(read_request(&mut cleanup).starts_with("DELETE /page "));
+        }
+        delete_started_tx.send(started).expect("notify test");
+        // Never reply to the final DELETE until the test has observed the outcome.
+        release_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("test releases stalled cleanup");
+        drop(cleanup);
+    });
+
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        let params = json!({
+            "params": {"host": format!("http://{address}")},
+            "query": "SELECT 1"
+        });
+        let _ = done_tx.send(query_handler::execute_query(json!(41), &params));
+    });
+    let started = delete_started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("started automatic cleanup");
+    // Allow scheduling headroom around the two-second shared cleanup budget.
+    let response = done_rx.recv_timeout(Duration::from_secs(5).saturating_sub(started.elapsed()));
+    release_tx.send(()).expect("release the fixture");
+    server.join().expect("mock server thread");
+    worker.join().expect("query worker");
+    assert_eq!(
+        response.expect("fetch error must return while cleanup is still stalled"),
+        json!({
+            "jsonrpc": "2.0", "id": 41,
+            "error": {
+                "code": -32603,
+                "message": "Trino returned HTTP 500 Internal Server Error: fetch failed"
+            }
+        })
+    );
 }
 
 #[test]
