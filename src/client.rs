@@ -275,10 +275,10 @@ impl QueryCancellation {
         let mut retries = 0;
         // Automatic cleanup must fit within its budget from the first DELETE.
         // Explicit user cancellation keeps its normal initial request timeout.
-        let mut timeout = if reason == QueryRelease::PartialPage {
-            QUERY_RELEASE_RETRY_BUDGET
-        } else {
+        let mut timeout = if reason == QueryRelease::UserCancel {
             REQUEST_TIMEOUT
+        } else {
+            QUERY_RELEASE_RETRY_BUDGET
         };
         loop {
             let response = context
